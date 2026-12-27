@@ -209,7 +209,7 @@ async fn matter() -> Result<(), anyhow::Error> {
             Async(mode_select::HandlerAdaptor(&mode_select)),
         )
         .chain(
-            |e, c| e == LIGHT_ENDPOINT_ID && c == light::IDENTIFY_CLUSTER.id,
+            |e, c| e == LIGHT_ENDPOINT_ID && c == identify::CLUSTER.id,
             Async(identify::HandlerAdaptor(&identify)),
         )
         .chain(
@@ -324,7 +324,7 @@ const NODE: Node = Node {
             devices!(DEV_TYPE_EXTENDED_COLOR_LIGHT),
             clusters!(
                 DescHandler::CLUSTER,
-                light::IDENTIFY_CLUSTER,
+                identify::CLUSTER,
                 GroupsHandler::CLUSTER,
                 <Light as OnOffHooks>::CLUSTER,
                 <Light as LevelControlHooks>::CLUSTER,

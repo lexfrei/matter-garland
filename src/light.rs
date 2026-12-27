@@ -18,7 +18,7 @@ use rs_matter_espidf::matter::dm::clusters::decl::color_control as cc;
 use rs_matter_espidf::matter::dm::clusters::decl::level_control as lc;
 use rs_matter_espidf::matter::dm::clusters::decl::on_off as oo;
 use rs_matter_espidf::matter::dm::clusters::identify::{
-    self, IdentifyAction, IdentifyHooks, IdentifyTypeEnum,
+    EffectIdentifierEnum, IdentifyAction, IdentifyHooks, IdentifyTypeEnum,
 };
 use rs_matter_espidf::matter::dm::clusters::mode_select::{self, ModeId, ModeSelectHooks};
 use rs_matter_espidf::matter::dm::Cluster;
@@ -55,35 +55,36 @@ struct State {
     /// Linear-light colour at full brightness.
     color: Rgb,
     mode: Mode,
-    identify: bool,
 }
 
-pub const IDENTIFY_CLUSTER: Cluster<'static> =
-    identify::CLUSTER.with_cmds(with!(identify::CommandId::Identify));
-
-pub struct Light(Mutex<State>);
+pub struct Light {
+    state: Mutex<State>,
+    identify_until: Mutex<Option<Instant>>,
+}
 
 impl Light {
     pub const fn new() -> Self {
-        Self(Mutex::new(State {
-            on: false,
-            level: 0,
-            color: BLACK,
-            mode: Mode::Static,
-            identify: false,
-        }))
+        Self {
+            state: Mutex::new(State {
+                on: false,
+                level: 0,
+                color: BLACK,
+                mode: Mode::Static,
+            }),
+            identify_until: Mutex::new(None),
+        }
     }
 
     fn update(&self, f: impl FnOnce(&mut State)) {
-        f(&mut self.0.lock().unwrap());
+        f(&mut self.state.lock().unwrap());
     }
 
     pub fn render<const N: usize>(&self, mut strip: Strip<'_, N>) -> ! {
         let mut start = Instant::now();
-        let mut shown = *self.0.lock().unwrap();
+        let mut shown = *self.state.lock().unwrap();
 
         loop {
-            let state = *self.0.lock().unwrap();
+            let state = *self.state.lock().unwrap();
             if state.mode != shown.mode {
                 start = Instant::now();
             }
@@ -111,7 +112,8 @@ impl Light {
                 );
             }
 
-            if state.identify {
+            let identify_until = *self.identify_until.lock().unwrap();
+            if identify_until.is_some_and(|until| Instant::now() < until) {
                 let lit = elapsed_ms / IDENTIFY_HALF_PERIOD_MS % 2 == 0;
                 pixels.fill(if lit { IDENTIFY_COLOR } else { BLACK });
             }
@@ -261,7 +263,24 @@ impl IdentifyHooks for Light {
     }
 
     fn identify(&self, action: IdentifyAction) {
-        self.update(|state| state.identify = matches!(action, IdentifyAction::Time(_)));
+        let mut until = self.identify_until.lock().unwrap();
+
+        *until = match action {
+            IdentifyAction::Time(secs) => Some(Instant::now() + Duration::from_secs(secs.into())),
+            IdentifyAction::Cancel
+            | IdentifyAction::Effect(
+                EffectIdentifierEnum::FinishEffect | EffectIdentifierEnum::StopEffect,
+                _,
+            ) => None,
+            IdentifyAction::Effect(effect, _) => {
+                let duration = match effect {
+                    EffectIdentifierEnum::Breathe => Duration::from_secs(15),
+                    EffectIdentifierEnum::ChannelChange => Duration::from_secs(8),
+                    _ => Duration::from_secs(1),
+                };
+                (*until).max(Some(Instant::now() + duration))
+            }
+        };
     }
 }
 
