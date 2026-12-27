@@ -1,235 +1,174 @@
-//! Matter/Thread Christmas Garland for ESP32-C6
-//!
-//! Controls a garland via MOSFET on GPIO18 using Matter protocol over Thread.
-//! BLE is used for commissioning.
+//! Matter-over-Thread RGB garland for ESP32-C6.
 
-#![allow(unexpected_cfgs)]
 #![recursion_limit = "256"]
 
-fn main() -> Result<(), anyhow::Error> {
-    #[cfg(any(esp32c6, esp32h2))]
-    {
-        garland::main()
-    }
+use core::pin::pin;
 
-    #[cfg(not(any(esp32c6, esp32h2)))]
-    panic!("This firmware is only supported on ESP32-C6 and ESP32-H2 chips.");
+use alloc::sync::Arc;
+
+use rs_matter_espidf::init_async_io;
+use rs_matter_espidf::matter::crypto::{default_crypto, Crypto};
+use rs_matter_espidf::matter::dm::clusters::app::on_off::test::TestOnOffDeviceLogic;
+use rs_matter_espidf::matter::dm::clusters::app::on_off::{self, OnOffHandler, OnOffHooks};
+use rs_matter_espidf::matter::dm::clusters::desc::{self, ClusterHandler as _, DescHandler};
+use rs_matter_espidf::matter::dm::devices::test::{
+    DAC_PRIVKEY, TEST_DEV_ATT, TEST_DEV_COMM, TEST_DEV_DET,
+};
+use rs_matter_espidf::matter::dm::devices::DEV_TYPE_ON_OFF_LIGHT;
+use rs_matter_espidf::matter::dm::endpoints::ROOT_ENDPOINT_ID;
+use rs_matter_espidf::matter::dm::{Async, Dataver, EmptyHandler, Endpoint, Node};
+use rs_matter_espidf::matter::persist::VENDOR_KEYS_START;
+use rs_matter_espidf::matter::stack::wireless::BTP_BUMP_SIZE;
+use rs_matter_espidf::matter::stack::MatterStack;
+use rs_matter_espidf::matter::utils::init::InitMaybeUninit;
+use rs_matter_espidf::matter::{clusters, devices, root_endpoint};
+use rs_matter_espidf::persist::EspKvBlobStore;
+use rs_matter_espidf::sw_diag::EspSwDiag;
+use rs_matter_espidf::wireless::{EspMatterThread, EspThreadNetwork};
+
+use esp_idf_svc::eventloop::EspSystemEventLoop;
+use esp_idf_svc::hal::peripherals::Peripherals;
+use esp_idf_svc::hal::task::block_on;
+use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
+use esp_idf_svc::io::vfs::MountedEventfs;
+use esp_idf_svc::nvs::EspDefaultNvsPartition;
+
+use log::{error, info};
+
+use static_cell::StaticCell;
+
+extern crate alloc;
+
+const STACK_SIZE: usize = 10 * 1024;
+const BUMP_SIZE: usize = 20000 + BTP_BUMP_SIZE;
+
+fn main() -> Result<(), anyhow::Error> {
+    esp_idf_svc::log::init_from_env();
+
+    info!("Starting...");
+
+    ThreadSpawnConfiguration::set(&ThreadSpawnConfiguration {
+        name: Some(c"matter"),
+        ..Default::default()
+    })?;
+
+    // Run in a higher-prio thread to avoid issues with `async-io` getting
+    // confused by the low priority of the ESP IDF main task
+    let thread = std::thread::Builder::new()
+        .stack_size(STACK_SIZE)
+        .spawn(run)
+        .unwrap();
+
+    thread.join().unwrap()
 }
 
-#[cfg(any(esp32c6, esp32h2))]
-mod garland {
-    use core::cell::Cell;
-    use core::pin::pin;
+#[inline(never)]
+#[cold]
+fn run() -> Result<(), anyhow::Error> {
+    // `pin!` keeps the future in this frame: passed by value, `block_on` would copy it into its own
+    let result = block_on(pin!(matter()));
 
-    use alloc::sync::Arc;
-
-    use esp_idf_matter::init_async_io;
-    use esp_idf_matter::matter::dm::clusters::decl::on_off as on_off_cluster;
-    use esp_idf_matter::matter::dm::clusters::desc::{self, ClusterHandler as _, DescHandler};
-    use esp_idf_matter::matter::dm::clusters::on_off::{
-        self, EffectVariantEnum, OnOffHandler, OnOffHooks, StartUpOnOffEnum,
-    };
-    use esp_idf_matter::matter::dm::devices::test::{TEST_DEV_ATT, TEST_DEV_COMM, TEST_DEV_DET};
-    use esp_idf_matter::matter::dm::devices::DEV_TYPE_ON_OFF_LIGHT;
-    use esp_idf_matter::matter::dm::{Async, Cluster, Dataver, EmptyHandler, Endpoint, EpClMatcher, Node};
-    use esp_idf_matter::matter::error::Error;
-    use esp_idf_matter::matter::tlv::Nullable;
-    use esp_idf_matter::matter::utils::init::InitMaybeUninit;
-    use esp_idf_matter::matter::{clusters, devices, with};
-    use esp_idf_matter::persist::EspKvBlobStore;
-    use esp_idf_matter::wireless::{EspMatterThread, EspThreadMatterStack};
-
-    use esp_idf_svc::bt::reduce_bt_memory;
-    use esp_idf_svc::eventloop::EspSystemEventLoop;
-    use esp_idf_svc::hal::peripherals::Peripherals;
-    use esp_idf_svc::hal::task::block_on;
-    use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
-    use esp_idf_svc::io::vfs::MountedEventfs;
-    use esp_idf_svc::nvs::EspDefaultNvsPartition;
-    use esp_idf_svc::sys::{gpio_config, gpio_config_t, gpio_mode_t_GPIO_MODE_OUTPUT, gpio_set_level};
-
-    use log::{error, info};
-
-    use static_cell::StaticCell;
-
-    extern crate alloc;
-
-    const STACK_SIZE: usize = 20 * 1024;
-    const BUMP_SIZE: usize = 13500;
-    const GPIO_NUM: i32 = 18;
-    const LIGHT_ENDPOINT_ID: u16 = 1;
-
-    pub struct GarlandController {
-        state: Cell<bool>,
+    if let Err(e) = &result {
+        error!("Matter aborted execution with error: {e:?}");
     }
 
-    impl GarlandController {
-        pub fn new() -> Self {
-            Self {
-                state: Cell::new(false),
-            }
-        }
-    }
+    result
+}
 
-    impl OnOffHooks for GarlandController {
-        const CLUSTER: Cluster<'static> = on_off_cluster::FULL_CLUSTER
-            .with_revision(6)
-            .with_attrs(with!(required; on_off_cluster::AttributeId::OnOff))
-            .with_cmds(with!(
-                on_off_cluster::CommandId::Off
-                    | on_off_cluster::CommandId::On
-                    | on_off_cluster::CommandId::Toggle
-            ));
+async fn matter() -> Result<(), anyhow::Error> {
+    let stack = MATTER_STACK.uninit().init_with(MatterStack::init(
+        &TEST_DEV_DET,
+        TEST_DEV_COMM,
+        &TEST_DEV_ATT,
+    ));
 
-        fn on_off(&self) -> bool {
-            self.state.get()
-        }
+    info!("Matter initialized");
 
-        fn set_on_off(&self, on: bool) {
-            self.state.set(on);
-            let level = if on { 1 } else { 0 };
-            let ret = unsafe { gpio_set_level(GPIO_NUM, level) };
-            if ret == 0 {
-                info!("Garland: {}", if on { "ON" } else { "OFF" });
-            } else {
-                error!("Garland: {} FAILED: {}", if on { "ON" } else { "OFF" }, ret);
-            }
-        }
+    let sysloop = EspSystemEventLoop::take()?;
+    let nvs = EspDefaultNvsPartition::take()?;
+    let peripherals = Peripherals::take()?;
 
-        fn start_up_on_off(&self) -> Nullable<StartUpOnOffEnum> {
-            Nullable::some(StartUpOnOffEnum::Off)
-        }
+    let mounted_event_fs = Arc::new(MountedEventfs::mount(6)?);
+    init_async_io(mounted_event_fs.clone())?;
 
-        fn set_start_up_on_off(&self, _value: Nullable<StartUpOnOffEnum>) -> Result<(), Error> {
-            Ok(())
-        }
+    let crypto = default_crypto(rand::rng(), DAC_PRIVKEY);
 
-        async fn handle_off_with_effect(&self, _effect: EffectVariantEnum) {
-            self.set_on_off(false);
-        }
-    }
+    let mut weak_rand = crypto.weak_rand()?;
 
-    static MATTER_STACK: StaticCell<EspThreadMatterStack<BUMP_SIZE, ()>> = StaticCell::new();
+    let on_off = OnOffHandler::new_standalone(
+        Dataver::new_rand(&mut weak_rand),
+        LIGHT_ENDPOINT_ID,
+        VENDOR_KEYS_START,
+        TestOnOffDeviceLogic::new(true),
+    );
 
-    const NODE: Node = Node {
-        id: 0,
-        endpoints: &[
-            EspThreadMatterStack::<0, ()>::root_endpoint(),
-            Endpoint {
-                id: LIGHT_ENDPOINT_ID,
-                device_types: devices!(DEV_TYPE_ON_OFF_LIGHT),
-                clusters: clusters!(DescHandler::CLUSTER, GarlandController::CLUSTER),
-            },
-        ],
-    };
-
-    pub fn main() -> Result<(), anyhow::Error> {
-        esp_idf_svc::log::init_from_env();
-
-        info!("Starting Matter Garland...");
-
-        ThreadSpawnConfiguration::set(&ThreadSpawnConfiguration {
-            name: Some(c"matter"),
-            ..Default::default()
-        })?;
-
-        let thread = std::thread::Builder::new()
-            .stack_size(STACK_SIZE)
-            .spawn(run)
-            .unwrap();
-
-        thread.join().unwrap()
-    }
-
-    #[inline(never)]
-    #[cold]
-    fn run() -> Result<(), anyhow::Error> {
-        let result = block_on(matter());
-
-        if let Err(e) = &result {
-            error!("Matter aborted execution with error: {e:?}");
-        } else {
-            info!("Matter finished execution successfully");
-        }
-
-        result
-    }
-
-    async fn matter() -> Result<(), anyhow::Error> {
-        let stack = MATTER_STACK
-            .uninit()
-            .init_with(EspThreadMatterStack::init_default(
-                &TEST_DEV_DET,
-                TEST_DEV_COMM,
-                &TEST_DEV_ATT,
-            ));
-
-        info!("Matter initialized");
-
-        let sysloop = EspSystemEventLoop::take()?;
-        let nvs = EspDefaultNvsPartition::take()?;
-        let mut peripherals = Peripherals::take()?;
-
-        let mounted_event_fs = Arc::new(MountedEventfs::mount(6)?);
-        init_async_io(mounted_event_fs.clone())?;
-
-        reduce_bt_memory(unsafe { peripherals.modem.reborrow() })?;
-
-        info!("Basics initialized");
-
-        // Initialize GPIO18 for MOSFET-controlled garland
-        let io_conf = gpio_config_t {
-            pin_bit_mask: 1u64 << GPIO_NUM,
-            mode: gpio_mode_t_GPIO_MODE_OUTPUT,
-            pull_up_en: 0,
-            pull_down_en: 0,
-            intr_type: 0,
-        };
-
-        unsafe {
-            gpio_config(&io_conf);
-        }
-
-        let garland = GarlandController::new();
-        info!("GPIO18 initialized for garland control");
-
-        let on_off = OnOffHandler::new_standalone(
-            Dataver::new_rand(stack.matter().rand()),
-            LIGHT_ENDPOINT_ID,
-            garland,
+    let handler = EmptyHandler
+        // The stack adds the operational network clusters (Network Commissioning,
+        // General Commissioning, General Diagnostics and Wifi/Thread/Ethernet
+        // Diagnostics) on top, because only it knows the network driver state.
+        .chain(
+            |e, _| e == ROOT_ENDPOINT_ID,
+            Async(MatterStack::<0, EspThreadNetwork>::root_handler(
+                stack.matter(),
+                &EspSwDiag,
+                &mut weak_rand,
+            )),
+        )
+        .chain(
+            |e, c| e == LIGHT_ENDPOINT_ID && c == TestOnOffDeviceLogic::CLUSTER.id,
+            Async(on_off::HandlerAdaptor(&on_off)),
+        )
+        .chain(
+            |e, c| e == LIGHT_ENDPOINT_ID && c == DescHandler::CLUSTER.id,
+            Async(desc::DescHandler::new(Dataver::new_rand(&mut weak_rand)).adapt()),
         );
 
-        let handler = EmptyHandler
-            .chain(
-                EpClMatcher::new(
-                    Some(LIGHT_ENDPOINT_ID),
-                    Some(GarlandController::CLUSTER.id),
-                ),
-                on_off::HandlerAsyncAdaptor(&on_off),
-            )
-            .chain(
-                EpClMatcher::new(Some(LIGHT_ENDPOINT_ID), Some(DescHandler::CLUSTER.id)),
-                Async(desc::DescHandler::new(Dataver::new_rand(stack.matter().rand())).adapt()),
-            );
+    let mut store = EspKvBlobStore::new_default(nvs.clone())?;
+    stack.startup(&crypto, &mut store).await?;
 
-        info!("Handler initialized");
+    let kv = stack.kv(store);
 
-        let kvs = EspKvBlobStore::new_default(nvs.clone())?;
-        let persist = stack
-            .create_persist_with_comm_window(kvs)
-            .await?;
+    let matter = pin!(stack.run_thread(
+        EspMatterThread::new(peripherals.modem, sysloop, nvs, mounted_event_fs, stack),
+        &crypto,
+        (NODE, handler),
+        &kv,
+        (),
+    ));
 
-        let matter = pin!(stack.run_coex(
-            EspMatterThread::new(peripherals.modem, sysloop, nvs, mounted_event_fs, stack),
-            &persist,
-            (NODE, handler),
-            (),
-        ));
+    info!("Async Matter task runner initialized");
 
-        info!("About to run Matter");
+    info!("About to run Matter");
 
-        matter.await?;
+    matter.await?;
 
-        Ok(())
-    }
+    Ok(())
 }
+
+/// Static, as it is too big for a thread stack.
+static MATTER_STACK: StaticCell<MatterStack<BUMP_SIZE, EspThreadNetwork>> = StaticCell::new();
+
+/// Endpoint 0 (the root endpoint) always runs
+/// the hidden Matter system clusters, so we pick ID=1
+const LIGHT_ENDPOINT_ID: u16 = 1;
+
+const NODE: Node = Node {
+    endpoints: &[
+        root_endpoint!(
+            thread,
+            sw_diag(heap, watermarks, thread),
+            thread_diag(
+                mle_counts,
+                mac_counts,
+                active_timestamp,
+                pending_timestamp,
+                delay
+            )
+        ),
+        Endpoint::new(
+            LIGHT_ENDPOINT_ID,
+            devices!(DEV_TYPE_ON_OFF_LIGHT),
+            clusters!(DescHandler::CLUSTER, TestOnOffDeviceLogic::CLUSTER),
+        ),
+    ],
+};
