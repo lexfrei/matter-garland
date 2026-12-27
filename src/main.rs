@@ -8,20 +8,22 @@ use alloc::sync::Arc;
 
 use rs_matter_espidf::init_async_io;
 use rs_matter_espidf::matter::crypto::{default_crypto, Crypto};
-use rs_matter_espidf::matter::dm::clusters::app::on_off::test::TestOnOffDeviceLogic;
-use rs_matter_espidf::matter::dm::clusters::app::on_off::{self, OnOffHandler, OnOffHooks};
+use rs_matter_espidf::matter::dm::clusters::app::on_off::{
+    self, EffectVariantEnum, OnOffHandler, OnOffHooks,
+};
+use rs_matter_espidf::matter::dm::clusters::decl::on_off as on_off_cluster;
 use rs_matter_espidf::matter::dm::clusters::desc::{self, ClusterHandler as _, DescHandler};
 use rs_matter_espidf::matter::dm::devices::test::{
     DAC_PRIVKEY, TEST_DEV_ATT, TEST_DEV_COMM, TEST_DEV_DET,
 };
 use rs_matter_espidf::matter::dm::devices::DEV_TYPE_ON_OFF_LIGHT;
 use rs_matter_espidf::matter::dm::endpoints::ROOT_ENDPOINT_ID;
-use rs_matter_espidf::matter::dm::{Async, Dataver, EmptyHandler, Endpoint, Node};
+use rs_matter_espidf::matter::dm::{Async, Cluster, Dataver, EmptyHandler, Endpoint, Node};
 use rs_matter_espidf::matter::persist::VENDOR_KEYS_START;
 use rs_matter_espidf::matter::stack::wireless::BTP_BUMP_SIZE;
 use rs_matter_espidf::matter::stack::MatterStack;
 use rs_matter_espidf::matter::utils::init::InitMaybeUninit;
-use rs_matter_espidf::matter::{clusters, devices, root_endpoint};
+use rs_matter_espidf::matter::{clusters, devices, root_endpoint, with};
 use rs_matter_espidf::persist::EspKvBlobStore;
 use rs_matter_espidf::sw_diag::EspSwDiag;
 use rs_matter_espidf::wireless::{EspMatterThread, EspThreadNetwork};
@@ -35,9 +37,18 @@ use esp_idf_svc::nvs::EspDefaultNvsPartition;
 
 use log::{error, info};
 
+use std::sync::Mutex;
+
 use static_cell::StaticCell;
 
 extern crate alloc;
+
+mod ws2812;
+
+use ws2812::Strip;
+
+/// Pixels on the strip. The data line is GPIO8, see where the strip is created.
+const PIXELS: usize = 1;
 
 const STACK_SIZE: usize = 10 * 1024;
 const BUMP_SIZE: usize = 20000 + BTP_BUMP_SIZE;
@@ -95,11 +106,13 @@ async fn matter() -> Result<(), anyhow::Error> {
 
     let mut weak_rand = crypto.weak_rand()?;
 
+    let light = Light(Mutex::new(Strip::new(peripherals.pins.gpio8)?));
+
     let on_off = OnOffHandler::new_standalone(
         Dataver::new_rand(&mut weak_rand),
         LIGHT_ENDPOINT_ID,
         VENDOR_KEYS_START,
-        TestOnOffDeviceLogic::new(true),
+        light,
     );
 
     let handler = EmptyHandler
@@ -115,7 +128,7 @@ async fn matter() -> Result<(), anyhow::Error> {
             )),
         )
         .chain(
-            |e, c| e == LIGHT_ENDPOINT_ID && c == TestOnOffDeviceLogic::CLUSTER.id,
+            |e, c| e == LIGHT_ENDPOINT_ID && c == Light::CLUSTER.id,
             Async(on_off::HandlerAdaptor(&on_off)),
         )
         .chain(
@@ -168,7 +181,32 @@ const NODE: Node = Node {
         Endpoint::new(
             LIGHT_ENDPOINT_ID,
             devices!(DEV_TYPE_ON_OFF_LIGHT),
-            clusters!(DescHandler::CLUSTER, TestOnOffDeviceLogic::CLUSTER),
+            clusters!(DescHandler::CLUSTER, Light::CLUSTER),
         ),
     ],
 };
+
+struct Light(Mutex<Strip<'static, PIXELS>>);
+
+impl OnOffHooks for Light {
+    const CLUSTER: Cluster<'static> = on_off_cluster::FULL_CLUSTER
+        .with_revision(6)
+        .with_attrs(with!(required; on_off_cluster::AttributeId::OnOff))
+        .with_cmds(with!(
+            on_off_cluster::CommandId::Off
+                | on_off_cluster::CommandId::On
+                | on_off_cluster::CommandId::Toggle
+        ));
+
+    const ON_OFF: bool = true;
+
+    fn set_on_off(&self, on: bool) {
+        let channel = if on { 64 } else { 0 };
+
+        if let Err(e) = self.0.lock().unwrap().write(&[[channel; 3]; PIXELS]) {
+            error!("Strip write failed: {e}");
+        }
+    }
+
+    async fn handle_off_with_effect(&self, _effect: EffectVariantEnum) {}
+}
