@@ -32,15 +32,18 @@ use rs_matter_espidf::matter::dm::{Async, Dataver, EmptyHandler, Endpoint, Node}
 use rs_matter_espidf::matter::persist::VENDOR_KEYS_START;
 use rs_matter_espidf::matter::stack::wireless::BTP_BUMP_SIZE;
 use rs_matter_espidf::matter::stack::MatterStack;
+use rs_matter_espidf::matter::utils::futures::{select, Either};
 use rs_matter_espidf::matter::utils::init::InitMaybeUninit;
+use rs_matter_espidf::matter::utils::sync::Notification;
 use rs_matter_espidf::matter::{clusters, devices, root_endpoint};
 use rs_matter_espidf::persist::EspKvBlobStore;
 use rs_matter_espidf::sw_diag::EspSwDiag;
 use rs_matter_espidf::wireless::{EspMatterThread, EspThreadNetwork};
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
-use esp_idf_svc::hal::gpio::Gpio8;
+use esp_idf_svc::hal::gpio::{Gpio8, PinDriver, Pull};
 use esp_idf_svc::hal::peripherals::Peripherals;
+use esp_idf_svc::hal::reset::restart;
 use esp_idf_svc::hal::task::block_on;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::io::vfs::MountedEventfs;
@@ -52,9 +55,11 @@ use static_cell::StaticCell;
 
 extern crate alloc;
 
+mod button;
 mod light;
 mod ws2812;
 
+use button::Button;
 use light::Light;
 use ws2812::Strip;
 
@@ -166,7 +171,16 @@ async fn matter() -> Result<(), anyhow::Error> {
         (&on_off, (&level, (&color, ()))),
     );
 
+    let factory_reset = Notification::new();
+    let button = Button {
+        pin: PinDriver::input(peripherals.pins.gpio9, Pull::Up)?,
+        endpoint: LIGHT_ENDPOINT_ID,
+        mode_select: &mode_select,
+        factory_reset: &factory_reset,
+    };
+
     let handler = EmptyHandler
+        .chain(|_, _| false, button)
         // The stack adds the operational network clusters (Network Commissioning,
         // General Commissioning, General Diagnostics and Wifi/Thread/Ethernet
         // Diagnostics) on top, because only it knows the network driver state.
@@ -221,23 +235,44 @@ async fn matter() -> Result<(), anyhow::Error> {
     let mut store = EspKvBlobStore::new_default(nvs.clone())?;
     stack.startup(&crypto, &mut store).await?;
 
-    let kv = stack.kv(store);
+    {
+        let kv = stack.kv(store);
 
-    let matter = pin!(stack.run_thread(
-        EspMatterThread::new(peripherals.modem, sysloop, nvs, mounted_event_fs, stack),
-        &crypto,
-        (NODE, handler),
-        &kv,
-        (),
-    ));
+        let mut matter = pin!(stack.run_thread(
+            EspMatterThread::new(
+                peripherals.modem,
+                sysloop,
+                nvs.clone(),
+                mounted_event_fs,
+                stack,
+            ),
+            &crypto,
+            (NODE, &handler),
+            &kv,
+            (),
+        ));
+        let mut reset = pin!(factory_reset.wait());
 
-    info!("Async Matter task runner initialized");
+        info!("About to run Matter");
 
-    info!("About to run Matter");
+        if let Either::First(result) = select(&mut matter, &mut reset).await {
+            return Ok(result?);
+        }
+    }
 
-    matter.await?;
+    // Only now: the running stack holds the networks store that the reset clears
+    let result: Result<(), anyhow::Error> = async {
+        let store = EspKvBlobStore::new_default(nvs)?;
+        Ok(stack.reset(&crypto, (NODE, &handler), store).await?)
+    }
+    .await;
 
-    Ok(())
+    match result {
+        Ok(()) => info!("Factory reset done, restarting"),
+        Err(e) => error!("Factory reset failed, restarting: {e}"),
+    }
+
+    restart()
 }
 
 /// Render in a thread above the Matter one, so that crypto does not stall the effects.
