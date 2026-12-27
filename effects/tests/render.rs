@@ -116,7 +116,8 @@ fn breathe_boundaries() {
 
 #[test]
 fn breathe_ramps_without_jumps() {
-    let level = |t| pixel(Mode::Breathe, t, WHITE, 254).r;
+    // A 254 channel reads the ramp level back unchanged.
+    let level = |t| pixel(Mode::Breathe, t, rgb(254, 254, 254), 254).r;
     for t in 0..BREATHE_PERIOD_MS {
         let (now, then) = (level(t), level(t + 1));
         assert!(now.abs_diff(then) <= 1, "jump at {t}: {now} -> {then}");
