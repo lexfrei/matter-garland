@@ -5,6 +5,8 @@ use core::time::Duration;
 use std::sync::Mutex;
 use std::time::Instant;
 
+use effects::{Mode, Rgb};
+
 use log::{error, info};
 
 use rs_matter_espidf::matter::dm::clusters::app::color_control::{
@@ -18,14 +20,33 @@ use rs_matter_espidf::matter::dm::clusters::decl::on_off as oo;
 use rs_matter_espidf::matter::dm::clusters::identify::{
     self, IdentifyAction, IdentifyHooks, IdentifyTypeEnum,
 };
+use rs_matter_espidf::matter::dm::clusters::mode_select::{self, ModeId, ModeSelectHooks};
 use rs_matter_espidf::matter::dm::Cluster;
+use rs_matter_espidf::matter::error::{Error, ErrorCode};
 use rs_matter_espidf::matter::with;
 
-use crate::ws2812::{Rgb, Strip};
+use crate::ws2812::Strip;
 
 const FRAME: Duration = Duration::from_millis(20);
-const IDENTIFY_HALF_PERIOD_MS: u128 = 500;
-const IDENTIFY_COLOR: Rgb = [64, 64, 64];
+const IDENTIFY_HALF_PERIOD_MS: u64 = 500;
+const IDENTIFY_COLOR: Rgb = Rgb {
+    r: 64,
+    g: 64,
+    b: 64,
+};
+const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
+
+const MODES: &[mode_select::Mode] = &[
+    option(Mode::Static),
+    option(Mode::Breathe),
+    option(Mode::Blink),
+    option(Mode::Rainbow),
+    option(Mode::Jump),
+];
+
+const fn option(mode: Mode) -> mode_select::Mode<'static> {
+    mode_select::Mode::new(mode as u8, mode.label(), &[])
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct State {
@@ -33,6 +54,7 @@ struct State {
     level: u8,
     /// Linear-light colour at full brightness.
     color: Rgb,
+    mode: Mode,
     identify: bool,
 }
 
@@ -46,7 +68,8 @@ impl Light {
         Self(Mutex::new(State {
             on: false,
             level: 0,
-            color: [0; 3],
+            color: BLACK,
+            mode: Mode::Static,
             identify: false,
         }))
     }
@@ -56,30 +79,41 @@ impl Light {
     }
 
     pub fn render<const N: usize>(&self, mut strip: Strip<'_, N>) -> ! {
-        let start = Instant::now();
-        let mut logged = *self.0.lock().unwrap();
+        let mut start = Instant::now();
+        let mut shown = *self.0.lock().unwrap();
 
         loop {
             let state = *self.0.lock().unwrap();
-            let elapsed = start.elapsed();
+            if state.mode != shown.mode {
+                start = Instant::now();
+            }
+            let elapsed_ms = start.elapsed().as_millis() as u64;
 
-            let mut pixels = [[0; 3]; N];
+            let mut pixels = [BLACK; N];
             if state.on {
-                pixels.fill(state.color.map(|c| scale(c, state.level)));
+                effects::render(
+                    state.mode,
+                    elapsed_ms,
+                    state.color,
+                    state.level,
+                    &mut pixels,
+                );
             }
 
-            if logged != state {
-                logged = state;
-                let [r, g, b] = pixels[0];
+            if state != shown {
+                shown = state;
+                let Rgb { r, g, b } = pixels[0];
                 info!(
-                    "light: on={} level={} rgb0={r},{g},{b}",
-                    state.on, state.level
+                    "light: on={} level={} mode={} rgb0={r},{g},{b}",
+                    state.on,
+                    state.level,
+                    state.mode.label(),
                 );
             }
 
             if state.identify {
-                let lit = elapsed.as_millis() / IDENTIFY_HALF_PERIOD_MS % 2 == 0;
-                pixels.fill(if lit { IDENTIFY_COLOR } else { [0; 3] });
+                let lit = elapsed_ms / IDENTIFY_HALF_PERIOD_MS % 2 == 0;
+                pixels.fill(if lit { IDENTIFY_COLOR } else { BLACK });
             }
 
             if let Err(e) = strip.write(&pixels) {
@@ -89,10 +123,6 @@ impl Light {
             std::thread::sleep(FRAME);
         }
     }
-}
-
-fn scale(channel: u8, level: u8) -> u8 {
-    (channel as u16 * level as u16).div_ceil(<Light as LevelControlHooks>::MAX_LEVEL as u16) as u8
 }
 
 impl OnOffHooks for Light {
@@ -220,7 +250,7 @@ impl ColorControlHooks for Light {
 
     fn set_device_color(&self, target: SetDeviceColor) -> Result<(), ()> {
         let (r, g, b) = target.to_rgb(RgbGamma::Linear);
-        self.update(|state| state.color = [r, g, b]);
+        self.update(|state| state.color = Rgb { r, g, b });
         Ok(())
     }
 }
@@ -232,5 +262,23 @@ impl IdentifyHooks for Light {
 
     fn identify(&self, action: IdentifyAction) {
         self.update(|state| state.identify = matches!(action, IdentifyAction::Time(_)));
+    }
+}
+
+impl ModeSelectHooks for Light {
+    const CLUSTER: Cluster<'static> = mode_select::CLUSTER;
+
+    fn description(&self) -> &str {
+        "Effect"
+    }
+
+    fn supported_modes(&self) -> &[mode_select::Mode<'_>] {
+        MODES
+    }
+
+    fn change_to_mode(&self, mode: ModeId) -> Result<(), Error> {
+        let mode = Mode::from_u8(mode).ok_or(ErrorCode::ConstraintError)?;
+        self.update(|state| state.mode = mode);
+        Ok(())
     }
 }

@@ -629,6 +629,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "effects"
+version = "0.1.0"
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1465,6 +1469,7 @@ name = "matter-garland"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "effects",
  "embassy-time-queue-utils",
  "embuild",
  "esp-idf-svc",

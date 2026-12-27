@@ -2,6 +2,8 @@
 
 use core::time::Duration;
 
+use effects::Rgb;
+
 use esp_idf_svc::hal::gpio::OutputPin;
 use esp_idf_svc::hal::rmt::config::{TransmitConfig, TxChannelConfig};
 use esp_idf_svc::hal::rmt::encoder::{BytesEncoder, BytesEncoderConfig};
@@ -12,9 +14,6 @@ use esp_idf_svc::sys::EspError;
 const RESOLUTION: Hertz = Hertz(10_000_000);
 const SHORT: Duration = Duration::from_nanos(300);
 const LONG: Duration = Duration::from_nanos(900);
-
-/// An `[r, g, b]` triplet.
-pub type Rgb = [u8; 3];
 
 /// The LEDs latch a frame once the line has been low for 280 us, so calls to
 /// [`Strip::write`] have to be further apart than that.
@@ -49,7 +48,7 @@ impl<'d, const N: usize> Strip<'d, N> {
     }
 
     pub fn write(&mut self, pixels: &[Rgb; N]) -> Result<(), EspError> {
-        for (wire, [r, g, b]) in self.wire.iter_mut().zip(pixels) {
+        for (wire, Rgb { r, g, b }) in self.wire.iter_mut().zip(pixels) {
             *wire = [*g, *r, *b];
         }
 

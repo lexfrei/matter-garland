@@ -19,6 +19,9 @@ use rs_matter_espidf::matter::dm::clusters::decl::scenes_management::FULL_CLUSTE
 use rs_matter_espidf::matter::dm::clusters::desc::{self, ClusterHandler as _, DescHandler};
 use rs_matter_espidf::matter::dm::clusters::groups::{ClusterHandler as _, GroupsHandler};
 use rs_matter_espidf::matter::dm::clusters::identify::{self, IdentifyHandler};
+use rs_matter_espidf::matter::dm::clusters::mode_select::{
+    self, ModeSelectHandler, ModeSelectHooks,
+};
 use rs_matter_espidf::matter::dm::clusters::scenes::{ScenesHandler, ScenesState};
 use rs_matter_espidf::matter::dm::devices::test::{
     DAC_PRIVKEY, TEST_DEV_ATT, TEST_DEV_COMM, TEST_DEV_DET,
@@ -64,6 +67,7 @@ const SCENES: usize = 16;
 const ON_OFF_KEY: u16 = VENDOR_KEYS_START;
 const LEVEL_KEY: u16 = VENDOR_KEYS_START + 1;
 const COLOR_KEY: u16 = VENDOR_KEYS_START + 2;
+const MODE_KEY: u16 = VENDOR_KEYS_START + 3;
 
 const STACK_SIZE: usize = 32 * 1024;
 // The frame and the strip buffer live there
@@ -153,6 +157,7 @@ async fn matter() -> Result<(), anyhow::Error> {
     level.init(Some(&on_off));
     color.init(Some(&on_off));
 
+    let mode_select = ModeSelectHandler::new(Dataver::new_rand(&mut weak_rand), MODE_KEY, &LIGHT);
     let identify = IdentifyHandler::new_with(Dataver::new_rand(&mut weak_rand), &LIGHT);
     let scenes = ScenesHandler::new(
         Dataver::new_rand(&mut weak_rand),
@@ -184,6 +189,10 @@ async fn matter() -> Result<(), anyhow::Error> {
         .chain(
             |e, c| e == LIGHT_ENDPOINT_ID && c == <Light as ColorControlHooks>::CLUSTER.id,
             Async(color_control::HandlerAdaptor(&color)),
+        )
+        .chain(
+            |e, c| e == LIGHT_ENDPOINT_ID && c == <Light as ModeSelectHooks>::CLUSTER.id,
+            Async(mode_select::HandlerAdaptor(&mode_select)),
         )
         .chain(
             |e, c| e == LIGHT_ENDPOINT_ID && c == light::IDENTIFY_CLUSTER.id,
@@ -286,6 +295,7 @@ const NODE: Node = Node {
                 <Light as LevelControlHooks>::CLUSTER,
                 <Light as ColorControlHooks>::CLUSTER,
                 SCENES_CLUSTER,
+                <Light as ModeSelectHooks>::CLUSTER,
             ),
         ),
     ],
