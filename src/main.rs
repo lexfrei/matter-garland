@@ -8,27 +8,35 @@ use alloc::sync::Arc;
 
 use rs_matter_espidf::init_async_io;
 use rs_matter_espidf::matter::crypto::{default_crypto, Crypto};
-use rs_matter_espidf::matter::dm::clusters::app::on_off::{
-    self, EffectVariantEnum, OnOffHandler, OnOffHooks,
+use rs_matter_espidf::matter::dm::clusters::app::color_control::{
+    self, ColorControlHandler, ColorControlHooks,
 };
-use rs_matter_espidf::matter::dm::clusters::decl::on_off as on_off_cluster;
+use rs_matter_espidf::matter::dm::clusters::app::level_control::{
+    self, LevelControlHandler, LevelControlHooks,
+};
+use rs_matter_espidf::matter::dm::clusters::app::on_off::{self, OnOffHandler, OnOffHooks};
+use rs_matter_espidf::matter::dm::clusters::decl::scenes_management::FULL_CLUSTER as SCENES_CLUSTER;
 use rs_matter_espidf::matter::dm::clusters::desc::{self, ClusterHandler as _, DescHandler};
+use rs_matter_espidf::matter::dm::clusters::groups::{ClusterHandler as _, GroupsHandler};
+use rs_matter_espidf::matter::dm::clusters::identify::{self, IdentifyHandler};
+use rs_matter_espidf::matter::dm::clusters::scenes::{ScenesHandler, ScenesState};
 use rs_matter_espidf::matter::dm::devices::test::{
     DAC_PRIVKEY, TEST_DEV_ATT, TEST_DEV_COMM, TEST_DEV_DET,
 };
-use rs_matter_espidf::matter::dm::devices::DEV_TYPE_ON_OFF_LIGHT;
+use rs_matter_espidf::matter::dm::devices::DEV_TYPE_EXTENDED_COLOR_LIGHT;
 use rs_matter_espidf::matter::dm::endpoints::ROOT_ENDPOINT_ID;
-use rs_matter_espidf::matter::dm::{Async, Cluster, Dataver, EmptyHandler, Endpoint, Node};
+use rs_matter_espidf::matter::dm::{Async, Dataver, EmptyHandler, Endpoint, Node};
 use rs_matter_espidf::matter::persist::VENDOR_KEYS_START;
 use rs_matter_espidf::matter::stack::wireless::BTP_BUMP_SIZE;
 use rs_matter_espidf::matter::stack::MatterStack;
 use rs_matter_espidf::matter::utils::init::InitMaybeUninit;
-use rs_matter_espidf::matter::{clusters, devices, root_endpoint, with};
+use rs_matter_espidf::matter::{clusters, devices, root_endpoint};
 use rs_matter_espidf::persist::EspKvBlobStore;
 use rs_matter_espidf::sw_diag::EspSwDiag;
 use rs_matter_espidf::wireless::{EspMatterThread, EspThreadNetwork};
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
+use esp_idf_svc::hal::gpio::Gpio8;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::task::block_on;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
@@ -37,21 +45,30 @@ use esp_idf_svc::nvs::EspDefaultNvsPartition;
 
 use log::{error, info};
 
-use std::sync::Mutex;
-
 use static_cell::StaticCell;
 
 extern crate alloc;
 
+mod light;
 mod ws2812;
 
+use light::Light;
 use ws2812::Strip;
 
 /// Pixels on the strip. The data line is GPIO8, see where the strip is created.
 const PIXELS: usize = 1;
 
-const STACK_SIZE: usize = 10 * 1024;
-const BUMP_SIZE: usize = 20000 + BTP_BUMP_SIZE;
+const SCENES: usize = 16;
+
+// The keys the handlers persist their attributes under: they must not change between releases
+const ON_OFF_KEY: u16 = VENDOR_KEYS_START;
+const LEVEL_KEY: u16 = VENDOR_KEYS_START + 1;
+const COLOR_KEY: u16 = VENDOR_KEYS_START + 2;
+
+const STACK_SIZE: usize = 32 * 1024;
+// The frame and the strip buffer live there
+const RENDER_STACK_SIZE: usize = 4 * 1024 + 16 * PIXELS;
+const BUMP_SIZE: usize = 24000 + BTP_BUMP_SIZE;
 
 fn main() -> Result<(), anyhow::Error> {
     esp_idf_svc::log::init_from_env();
@@ -106,13 +123,42 @@ async fn matter() -> Result<(), anyhow::Error> {
 
     let mut weak_rand = crypto.weak_rand()?;
 
-    let light = Light(Mutex::new(Strip::new(peripherals.pins.gpio8)?));
+    spawn_render(peripherals.pins.gpio8)?;
 
-    let on_off = OnOffHandler::new_standalone(
+    let scenes_state = SCENES_STATE.uninit().init_with(ScenesState::init());
+
+    let on_off = OnOffHandler::new(
         Dataver::new_rand(&mut weak_rand),
         LIGHT_ENDPOINT_ID,
-        VENDOR_KEYS_START,
-        light,
+        ON_OFF_KEY,
+        &LIGHT,
+    )
+    .with_scene_invalidator(scenes_state);
+    let level = LevelControlHandler::new(
+        Dataver::new_rand(&mut weak_rand),
+        LIGHT_ENDPOINT_ID,
+        LEVEL_KEY,
+        &LIGHT,
+    )
+    .with_scene_invalidator(scenes_state);
+    let color = ColorControlHandler::new(
+        Dataver::new_rand(&mut weak_rand),
+        LIGHT_ENDPOINT_ID,
+        COLOR_KEY,
+        &LIGHT,
+    )
+    .with_scene_invalidator(scenes_state);
+
+    on_off.init(Some(&level));
+    level.init(Some(&on_off));
+    color.init(Some(&on_off));
+
+    let identify = IdentifyHandler::new_with(Dataver::new_rand(&mut weak_rand), &LIGHT);
+    let scenes = ScenesHandler::new(
+        Dataver::new_rand(&mut weak_rand),
+        stack.matter(),
+        scenes_state,
+        (&on_off, (&level, (&color, ()))),
     );
 
     let handler = EmptyHandler
@@ -128,8 +174,35 @@ async fn matter() -> Result<(), anyhow::Error> {
             )),
         )
         .chain(
-            |e, c| e == LIGHT_ENDPOINT_ID && c == Light::CLUSTER.id,
+            |e, c| e == LIGHT_ENDPOINT_ID && c == <Light as OnOffHooks>::CLUSTER.id,
             Async(on_off::HandlerAdaptor(&on_off)),
+        )
+        .chain(
+            |e, c| e == LIGHT_ENDPOINT_ID && c == <Light as LevelControlHooks>::CLUSTER.id,
+            Async(level_control::HandlerAdaptor(&level)),
+        )
+        .chain(
+            |e, c| e == LIGHT_ENDPOINT_ID && c == <Light as ColorControlHooks>::CLUSTER.id,
+            Async(color_control::HandlerAdaptor(&color)),
+        )
+        .chain(
+            |e, c| e == LIGHT_ENDPOINT_ID && c == light::IDENTIFY_CLUSTER.id,
+            Async(identify::HandlerAdaptor(&identify)),
+        )
+        .chain(
+            |e, c| e == LIGHT_ENDPOINT_ID && c == GroupsHandler::CLUSTER.id,
+            Async(
+                GroupsHandler::new_with_identify(
+                    Dataver::new_rand(&mut weak_rand),
+                    stack.matter(),
+                    &identify,
+                )
+                .adapt(),
+            ),
+        )
+        .chain(
+            |e, c| e == LIGHT_ENDPOINT_ID && c == SCENES_CLUSTER.id,
+            scenes.adapt(),
         )
         .chain(
             |e, c| e == LIGHT_ENDPOINT_ID && c == DescHandler::CLUSTER.id,
@@ -158,6 +231,30 @@ async fn matter() -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// Render in a thread above the Matter one, so that crypto does not stall the effects.
+fn spawn_render(data: Gpio8<'static>) -> Result<(), anyhow::Error> {
+    ThreadSpawnConfiguration::set(&ThreadSpawnConfiguration {
+        name: Some(c"render"),
+        priority: 10,
+        ..Default::default()
+    })?;
+
+    std::thread::Builder::new()
+        .stack_size(RENDER_STACK_SIZE)
+        .spawn(|| match Strip::<PIXELS>::new(data) {
+            Ok(strip) => LIGHT.render(strip),
+            Err(e) => error!("Strip init failed: {e}"),
+        })?;
+
+    ThreadSpawnConfiguration::set(&Default::default())?;
+
+    Ok(())
+}
+
+static LIGHT: Light = Light::new();
+
+static SCENES_STATE: StaticCell<ScenesState<SCENES>> = StaticCell::new();
+
 /// Static, as it is too big for a thread stack.
 static MATTER_STACK: StaticCell<MatterStack<BUMP_SIZE, EspThreadNetwork>> = StaticCell::new();
 
@@ -180,33 +277,16 @@ const NODE: Node = Node {
         ),
         Endpoint::new(
             LIGHT_ENDPOINT_ID,
-            devices!(DEV_TYPE_ON_OFF_LIGHT),
-            clusters!(DescHandler::CLUSTER, Light::CLUSTER),
+            devices!(DEV_TYPE_EXTENDED_COLOR_LIGHT),
+            clusters!(
+                DescHandler::CLUSTER,
+                light::IDENTIFY_CLUSTER,
+                GroupsHandler::CLUSTER,
+                <Light as OnOffHooks>::CLUSTER,
+                <Light as LevelControlHooks>::CLUSTER,
+                <Light as ColorControlHooks>::CLUSTER,
+                SCENES_CLUSTER,
+            ),
         ),
     ],
 };
-
-struct Light(Mutex<Strip<'static, PIXELS>>);
-
-impl OnOffHooks for Light {
-    const CLUSTER: Cluster<'static> = on_off_cluster::FULL_CLUSTER
-        .with_revision(6)
-        .with_attrs(with!(required; on_off_cluster::AttributeId::OnOff))
-        .with_cmds(with!(
-            on_off_cluster::CommandId::Off
-                | on_off_cluster::CommandId::On
-                | on_off_cluster::CommandId::Toggle
-        ));
-
-    const ON_OFF: bool = true;
-
-    fn set_on_off(&self, on: bool) {
-        let channel = if on { 64 } else { 0 };
-
-        if let Err(e) = self.0.lock().unwrap().write(&[[channel; 3]; PIXELS]) {
-            error!("Strip write failed: {e}");
-        }
-    }
-
-    async fn handle_off_with_effect(&self, _effect: EffectVariantEnum) {}
-}

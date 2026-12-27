@@ -18,7 +18,7 @@ debug = true
 opt-level = "s"
 
 [dependencies]
-rs-matter-espidf = "0.2"
+rs-matter-espidf = { version = "0.2", features = ["groups"] }
 esp-idf-svc = { version = "0.54.2", default-features = false, features = [
     "std",
     "alloc",
