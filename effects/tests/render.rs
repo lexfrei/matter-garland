@@ -111,6 +111,12 @@ fn breathe_boundaries() {
     assert_eq!(at(BREATHE_PERIOD_MS), BLACK);
     assert_eq!(at(BREATHE_PERIOD_MS * 3 / 2), BASE);
     assert_eq!(at(BREATHE_PERIOD_MS / 4), at(BREATHE_PERIOD_MS * 3 / 4));
+    // Squared ramp: a quarter of the period is a quarter of the peak, not half.
+    assert_eq!(at(BREATHE_PERIOD_MS / 4), rgb(50, 25, 1));
+    assert_eq!(
+        pixel(Mode::Breathe, BREATHE_PERIOD_MS / 2, BASE, 127),
+        rgb(100, 50, 2)
+    );
     assert_eq!(at(u64::MAX), at(u64::MAX % BREATHE_PERIOD_MS));
 }
 
@@ -154,10 +160,12 @@ fn rainbow_boundaries() {
 #[test]
 fn rainbow_turns_smoothly_through_the_wheel_and_ignores_base() {
     let at = |t| pixel(Mode::Rainbow, t, BLACK, 254);
-    let frames = || (0..RAINBOW_PERIOD_MS).map(at);
-    for colour in [RED, YELLOW, GREEN, CYAN, BLUE, MAGENTA] {
-        assert!(frames().any(|frame| frame == colour), "no {colour:?}");
-    }
+    let first_seen = [RED, YELLOW, GREEN, CYAN, BLUE, MAGENTA].map(|colour| {
+        (0..RAINBOW_PERIOD_MS)
+            .find(|&t| at(t) == colour)
+            .unwrap_or_else(|| panic!("no {colour:?}"))
+    });
+    assert!(first_seen.windows(2).all(|w| w[0] < w[1]), "{first_seen:?}");
     for t in 0..RAINBOW_PERIOD_MS {
         let (a, b) = (at(t), at(t + 1));
         let delta =
