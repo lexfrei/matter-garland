@@ -121,6 +121,14 @@ fn breathe_boundaries() {
 }
 
 #[test]
+fn breathe_is_visible_at_the_lowest_brightness() {
+    for eighths in [3, 4, 5] {
+        let t = BREATHE_PERIOD_MS * eighths / 8;
+        assert_eq!(pixel(Mode::Breathe, t, WHITE, 1), rgb(1, 1, 1), "at {t}");
+    }
+}
+
+#[test]
 fn breathe_ramps_without_jumps() {
     // A 254 channel reads the ramp level back unchanged.
     let level = |t| pixel(Mode::Breathe, t, rgb(254, 254, 254), 254).r;

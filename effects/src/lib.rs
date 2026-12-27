@@ -116,7 +116,9 @@ fn breathe_level(elapsed_ms: u64, peak: u8) -> u8 {
     let phase = elapsed_ms % BREATHE_PERIOD_MS;
     // Doubled so that the ramp spans 0..=BREATHE_PERIOD_MS even for odd periods.
     let ramp = 2 * phase.min(BREATHE_PERIOD_MS - phase);
-    (u64::from(peak) * ramp * ramp / (BREATHE_PERIOD_MS * BREATHE_PERIOD_MS)) as u8
+    let full = BREATHE_PERIOD_MS * BREATHE_PERIOD_MS;
+    // Rounded to nearest: truncating would leave peak 1 dark except at the very top.
+    ((u64::from(peak) * ramp * ramp + full / 2) / full) as u8
 }
 
 /// Fully saturated colour wheel: red, green, blue and back to red.
