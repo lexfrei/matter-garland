@@ -32,7 +32,7 @@ use rs_matter_espidf::matter::dm::{Async, Dataver, EmptyHandler, Endpoint, Node}
 use rs_matter_espidf::matter::persist::VENDOR_KEYS_START;
 use rs_matter_espidf::matter::stack::wireless::BTP_BUMP_SIZE;
 use rs_matter_espidf::matter::stack::MatterStack;
-use rs_matter_espidf::matter::utils::futures::{select, Either};
+use rs_matter_espidf::matter::utils::futures::{select3, Either3};
 use rs_matter_espidf::matter::utils::init::InitMaybeUninit;
 use rs_matter_espidf::matter::utils::sync::Notification;
 use rs_matter_espidf::matter::{clusters, devices, root_endpoint};
@@ -252,10 +252,11 @@ async fn matter() -> Result<(), anyhow::Error> {
             (),
         ));
         let mut reset = pin!(factory_reset.wait());
+        let mut sync_level = pin!(LIGHT.sync_level(&level));
 
         info!("About to run Matter");
 
-        if let Either::First(result) = select(&mut matter, &mut reset).await {
+        if let Either3::First(result) = select3(&mut matter, &mut reset, &mut sync_level).await {
             return Ok(result?);
         }
     }

@@ -7,6 +7,8 @@ use std::time::Instant;
 
 use effects::{Mode, Rgb};
 
+use esp_idf_svc::hal::task::embassy_sync::EspRawMutex;
+
 use log::{error, info};
 
 use rs_matter_espidf::matter::dm::clusters::app::color_control::{
@@ -17,12 +19,19 @@ use rs_matter_espidf::matter::dm::clusters::app::on_off::{EffectVariantEnum, OnO
 use rs_matter_espidf::matter::dm::clusters::decl::color_control as cc;
 use rs_matter_espidf::matter::dm::clusters::decl::level_control as lc;
 use rs_matter_espidf::matter::dm::clusters::decl::on_off as oo;
+use rs_matter_espidf::matter::dm::clusters::decl::scenes_management::{
+    AttributeValuePairStruct, AttributeValuePairStructArrayBuilder,
+};
 use rs_matter_espidf::matter::dm::clusters::identify::{
     EffectIdentifierEnum, IdentifyAction, IdentifyHooks, IdentifyTypeEnum,
 };
 use rs_matter_espidf::matter::dm::clusters::mode_select::{self, ModeId, ModeSelectHooks};
+use rs_matter_espidf::matter::dm::clusters::scenes::SceneClusterHandler;
 use rs_matter_espidf::matter::dm::Cluster;
 use rs_matter_espidf::matter::error::{Error, ErrorCode};
+use rs_matter_espidf::matter::tlv::{TLVArray, TLVElement, TLVTag, TLVWriteParent};
+use rs_matter_espidf::matter::utils::storage::WriteBuf;
+use rs_matter_espidf::matter::utils::sync::Notification;
 use rs_matter_espidf::matter::with;
 
 use crate::ws2812::Strip;
@@ -60,6 +69,7 @@ struct State {
 pub struct Light {
     state: Mutex<State>,
     identify_until: Mutex<Option<Instant>>,
+    on_off_changed: Notification<EspRawMutex>,
 }
 
 impl Light {
@@ -72,11 +82,29 @@ impl Light {
                 mode: Mode::Static,
             }),
             identify_until: Mutex::new(None),
+            on_off_changed: Notification::new(),
         }
     }
 
     fn update(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.state.lock().unwrap());
+    }
+
+    /// Keep the level equal to `CurrentLevel` across on/off changes.
+    ///
+    /// Off drives the light to the minimum level, then `LevelControlHandler` restores the
+    /// attribute without driving the light. Commands that find the attribute at their target
+    /// do not drive it either, so the light would turn on at the minimum level.
+    pub async fn sync_level(&self, level_control: &impl SceneClusterHandler) -> ! {
+        loop {
+            self.on_off_changed.wait().await;
+
+            match current_level(level_control) {
+                Ok(Some(level)) => self.update(|state| state.level = level),
+                Ok(None) => (),
+                Err(e) => error!("light: reading the level failed: {e}"),
+            }
+        }
     }
 
     pub fn render<const N: usize>(&self, mut strip: Strip<'_, N>) -> ! {
@@ -127,6 +155,31 @@ impl Light {
     }
 }
 
+/// `CurrentLevel`, read the way a scene captures it: the handler has no public getter.
+fn current_level(level_control: &impl SceneClusterHandler) -> Result<Option<u8>, Error> {
+    let mut buf = [0; 32];
+    let mut writer = WriteBuf::new(&mut buf);
+
+    level_control
+        .capture(AttributeValuePairStructArrayBuilder::new(
+            TLVWriteParent::new("CurrentLevel", &mut writer),
+            &TLVTag::Anonymous,
+        )?)?
+        .end()?;
+
+    let len = writer.get_tail();
+    let values = TLVArray::<AttributeValuePairStruct>::new(TLVElement::new(&buf[..len]))?;
+
+    for value in values.iter() {
+        let value = value?;
+        if value.attribute_id()? == lc::AttributeId::CurrentLevel as u32 {
+            return Ok(value.value_unsigned_8()?);
+        }
+    }
+
+    Ok(None)
+}
+
 impl OnOffHooks for Light {
     const CLUSTER: Cluster<'static> = oo::FULL_CLUSTER
         .with_revision(6)
@@ -152,6 +205,7 @@ impl OnOffHooks for Light {
 
     fn set_on_off(&self, on: bool) {
         self.update(|state| state.on = on);
+        self.on_off_changed.notify();
     }
 
     async fn handle_off_with_effect(&self, _effect: EffectVariantEnum) {}
