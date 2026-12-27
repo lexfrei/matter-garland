@@ -1,2 +1,5 @@
-[idf_format_args]
+[idf]
 partition_table = "partitions.csv"
+
+[flash]
+size = "16MB"

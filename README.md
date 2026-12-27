@@ -40,7 +40,7 @@ cargo build --release
 ## Flash
 
 ```bash
-cargo run --release -- --port /dev/cu.usbmodemXXXX --flash-size 16mb --partition-table partitions.csv
+cargo run --release -- --port /dev/cu.usbmodemXXXX
 ```
 
 ## Pair
