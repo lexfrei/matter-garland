@@ -1,0 +1,9 @@
+[package]
+name = "effects"
+version = "0.1.0"
+authors = ["Aleksei Sviridkin <f@lex.la>"]
+edition = "2021"
+rust-version = "1.84"
+description = "Frame renderer for the Matter garland"
+license = "BSD-3-Clause"
+publish = false
