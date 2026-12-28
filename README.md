@@ -53,7 +53,7 @@ espflash erase-flash --port /dev/cu.usbmodemXXXX
 
 1. Reset the board. While it belongs to no fabric, every boot opens a commissioning window of 15 minutes and prints the QR code and the manual pairing code on the console.
 2. Add the accessory in the controller, by the QR code or by the manual code. Commissioning runs over Bluetooth, and the network needs a Thread border router.
-3. Accept the warning about an uncertified accessory: the firmware uses the Matter test credentials.
+3. Accept the warning about an uncertified accessory: the firmware uses the Matter test credentials. Developers [report](https://github.com/espressif/esp-matter/issues/246) that Apple Home takes the suggested name from the public registry of Matter products (DCL) and falls back to "Matter Accessory" for vendor and product IDs without an entry there, such as the test IDs used here: set the name in Apple Home.
 
 When the window closes, Bluetooth advertising stops until the next reset.
 
