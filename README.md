@@ -43,6 +43,12 @@ cargo build --release
 cargo run --release -- --port /dev/cu.usbmodemXXXX
 ```
 
+If the console shows that Matter does not start after an update, the stored state may not suit the new firmware. The button does not work then, so erase the flash:
+
+```bash
+espflash erase-flash --port /dev/cu.usbmodemXXXX
+```
+
 ## Pair
 
 1. Reset the board. While it belongs to no fabric, every boot opens a commissioning window of 15 minutes and prints the QR code and the manual pairing code on the console.
