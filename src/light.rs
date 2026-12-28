@@ -276,6 +276,7 @@ impl ColorControlHooks for Light {
                 | cc::AttributeId::ColorTempPhysicalMinMireds
                 | cc::AttributeId::ColorTempPhysicalMaxMireds
                 | cc::AttributeId::StartUpColorTemperatureMireds
+                | cc::AttributeId::CoupleColorTempToLevelMinMireds
         ))
         .with_cmds(with!(
             cc::CommandId::MoveToHue
@@ -307,6 +308,7 @@ impl ColorControlHooks for Light {
     );
     const COLOR_TEMP_PHYSICAL_MIN_MIREDS: u16 = 153;
     const COLOR_TEMP_PHYSICAL_MAX_MIREDS: u16 = 500;
+    const COUPLE_COLOR_TEMP_TO_LEVEL_MIN_MIREDS: u16 = Self::COLOR_TEMP_PHYSICAL_MIN_MIREDS;
 
     fn set_device_color(&self, target: SetDeviceColor) -> Result<(), ()> {
         let (r, g, b) = target.to_rgb(RgbGamma::Linear);
