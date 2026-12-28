@@ -47,6 +47,7 @@ use esp_idf_svc::hal::task::block_on;
 use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::io::vfs::MountedEventfs;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
+use esp_idf_svc::sys::{esp, esp_mac_type_t_ESP_MAC_EFUSE_FACTORY, esp_read_mac, EspError};
 
 use light::{ColorCommands, LevelCommands, Light, Reports};
 
@@ -80,12 +81,15 @@ use button::Button;
 use ws2812::Strip;
 
 /// The vendor and product IDs stay those of the test credentials.
-const DEVICE: BasicInfoConfig = BasicInfoConfig {
-    vendor_name: "lexfrei",
-    product_name: "Matter Garland",
-    device_name: "Matter Garland",
-    ..TEST_DEV_DET
-};
+fn device(serial_no: &str) -> BasicInfoConfig<'_> {
+    BasicInfoConfig {
+        vendor_name: "lexfrei",
+        product_name: "Matter Garland",
+        device_name: "Matter Garland",
+        serial_no,
+        ..TEST_DEV_DET
+    }
+}
 
 /// Pixels on the strip. The data line is GPIO8, see where the strip is created.
 const PIXELS: usize = 1;
@@ -146,11 +150,24 @@ fn run() -> Result<(), anyhow::Error> {
     result
 }
 
+/// The factory MAC address, which is unique to the chip.
+fn serial_no() -> Result<String, EspError> {
+    // Not `esp_efuse_mac_get_default`: it writes 8 bytes on chips with IEEE 802.15.4
+    let mut mac = [0; 6];
+    esp!(unsafe { esp_read_mac(mac.as_mut_ptr(), esp_mac_type_t_ESP_MAC_EFUSE_FACTORY) })?;
+
+    Ok(mac.iter().map(|byte| format!("{byte:02X}")).collect())
+}
+
 async fn matter() -> Result<(), anyhow::Error> {
-    let stack =
-        MATTER_STACK
-            .uninit()
-            .init_with(MatterStack::init(&DEVICE, TEST_DEV_COMM, &TEST_DEV_ATT));
+    let serial_no = SERIAL_NO.init(serial_no()?);
+    info!("Serial number: {serial_no}");
+
+    let stack = MATTER_STACK.uninit().init_with(MatterStack::init(
+        DEVICE.init(device(serial_no)),
+        TEST_DEV_COMM,
+        &TEST_DEV_ATT,
+    ));
 
     info!("Matter initialized");
 
@@ -362,6 +379,10 @@ fn spawn_render(data: Gpio8<'static>) -> Result<(), anyhow::Error> {
 static LIGHT: Light = Light::new();
 
 static SCENES_STATE: StaticCell<ScenesState<SCENES>> = StaticCell::new();
+
+static SERIAL_NO: StaticCell<String> = StaticCell::new();
+
+static DEVICE: StaticCell<BasicInfoConfig> = StaticCell::new();
 
 /// Static, as it is too big for a thread stack.
 static MATTER_STACK: StaticCell<MatterStack<BUMP_SIZE, Network>> = StaticCell::new();
