@@ -20,9 +20,9 @@ use rs_matter::utils::timers::{Duration, Timer};
 
 use crate::light::Light;
 
-/// The level handler, refusing a level out of range.
+/// The level handler, refusing a level above the maximum.
 ///
-/// `LevelControlHandler` moves to the nearest one instead.
+/// `LevelControlHandler` takes it over instead.
 pub struct LevelCommands<H> {
     pub handler: H,
 }

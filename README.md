@@ -43,7 +43,7 @@ cargo build --release
 cargo run --release -- --port /dev/cu.usbmodemXXXX
 ```
 
-If the console shows that Matter does not start after an update, the stored state may not suit the new firmware. The button does not work then, so erase the flash:
+If the console shows that Matter does not start after an update, the stored state may not suit the new firmware. The button does not work then, so erase the flash, firmware included, and flash again:
 
 ```bash
 espflash erase-flash --port /dev/cu.usbmodemXXXX
@@ -93,9 +93,9 @@ The cluster logic is rs-matter 0.5.1. This firmware has not been through Matter 
 
 - OnWithRecallGlobalScene turns the light on, but does not bring back the colour or the brightness if they were changed after OffWithEffect.
 - A scene recall changes the colour at once, whatever its transition time. The brightness does follow the transition time.
-- After a scene turned the light on, Off and OffWithEffect can be ignored until another command, such as On or Toggle, updates the On/Off cluster. After a scene turned it off, On and the level commands with on/off can be ignored in the same way until an Off or a Toggle. That command does not switch the light itself.
-- When a scene turns the light off while the time of an OnWithTimedOff runs, a level command with on/off within the next tenth of a second restarts the firmware.
-- OffWithEffect and a scene that turns the light off do not stop a running brightness transition. After OffWithEffect, a transition with on/off turns the light on again at its end.
+- After a scene turned the light on, Off and OffWithEffect can be ignored until another command, such as On or Toggle, updates the On/Off cluster. After a scene turned it off, On and the level commands with on/off can be ignored in the same way until a command such as Off or Toggle. An On, Off or Toggle that does this does not switch the light itself.
+- When a scene turns the light off while the time of an OnWithTimedOff runs, a level command that would turn it on can restart the firmware within the next tenth of a second.
+- OffWithEffect does not stop a running brightness transition, and neither does a scene that turns the light off, unless it applies a brightness of its own. After OffWithEffect, a transition with on/off can turn the light on again at its end.
 - MoveWithOnOff upwards turns on a light that is off only when it starts at the minimum level or reaches the maximum, and not at all when the brightness is at the maximum already.
 - Level commands with on/off do not turn the light on while `OffWaitTime` runs.
 - Recalling a scene that was stored with the light off turns the light off, but leaves the brightness as it is, unless the `Options` of Level Control have `ExecuteIfOff` set.

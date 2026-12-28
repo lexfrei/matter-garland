@@ -1194,7 +1194,8 @@ fn an_unknown_effect_is_refused() {
     assert!(light.state().mode == Mode::Jump);
 }
 
-/// What the README lists as known limitations of rs-matter.
+// From here to the Identify test: known limitations of rs-matter that the README lists.
+
 #[test]
 fn a_switch_by_a_scene_needs_another_command_before_the_opposite_one() {
     run(async |rig| {
