@@ -47,7 +47,7 @@ use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::io::vfs::MountedEventfs;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 
-use light::{LevelCommands, Light, Reports};
+use light::{ColorCommands, LevelCommands, Light, Reports};
 
 use log::{error, info};
 
@@ -236,7 +236,9 @@ async fn matter() -> Result<(), anyhow::Error> {
         )
         .chain(
             |e, c| e == LIGHT_ENDPOINT_ID && c == <Light as ColorControlHooks>::CLUSTER.id,
-            Async(color_control::HandlerAdaptor(&color)),
+            ColorCommands {
+                handler: Async(color_control::HandlerAdaptor(&color)),
+            },
         )
         .chain(
             |e, c| e == LIGHT_ENDPOINT_ID && c == <Light as ModeSelectHooks>::CLUSTER.id,

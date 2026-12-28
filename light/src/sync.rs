@@ -4,6 +4,7 @@ use core::pin::pin;
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
+use rs_matter::dm::clusters::app::color_control::ColorControlHooks;
 use rs_matter::dm::clusters::app::level_control::LevelControlHooks;
 use rs_matter::dm::clusters::decl::color_control as cc;
 use rs_matter::dm::clusters::decl::level_control as lc;
@@ -12,6 +13,7 @@ use rs_matter::dm::{
     LifecycleOp, MatchContext, ReadContext, ReadReply, WriteContext,
 };
 use rs_matter::error::{Error, ErrorCode};
+use rs_matter::tlv::TLVElement;
 use rs_matter::utils::futures::select;
 use rs_matter::utils::sync::Notification;
 use rs_matter::utils::timers::{Duration, Timer};
@@ -46,6 +48,62 @@ impl<H: AsyncHandler> AsyncHandler for LevelCommands<H> {
         };
         if level > <Light as LevelControlHooks>::MAX_LEVEL {
             return Err(ErrorCode::ConstraintError.into());
+        }
+
+        self.handler.invoke(ctx, reply).await
+    }
+
+    fn bump_dataver(&self, ctx: impl MatchContext) {
+        self.handler.bump_dataver(ctx)
+    }
+
+    fn lifecycle(&self, ctx: impl HandlerContext, op: LifecycleOp) -> Result<(), Error> {
+        self.handler.lifecycle(ctx, op)
+    }
+
+    async fn run(&self, ctx: impl HandlerContext) -> Result<(), Error> {
+        self.handler.run(ctx).await
+    }
+}
+
+/// The colour handler, refusing a StepColorTemperature with crossed bounds.
+///
+/// `ColorControlHandler` panics on it.
+pub struct ColorCommands<H> {
+    pub handler: H,
+}
+
+fn check_step_bounds(data: TLVElement<'_>) -> Result<(), Error> {
+    const MIN: u16 = <Light as ColorControlHooks>::COLOR_TEMP_PHYSICAL_MIN_MIREDS;
+    const MAX: u16 = <Light as ColorControlHooks>::COLOR_TEMP_PHYSICAL_MAX_MIREDS;
+
+    let step = cc::StepColorTemperatureRequest::new(data);
+    // Zero stands for the physical bound
+    let min = step.color_temperature_minimum_mireds()?.max(MIN);
+    let max = match step.color_temperature_maximum_mireds()? {
+        0 => MAX,
+        max => max.min(MAX),
+    };
+
+    if min > max {
+        return Err(ErrorCode::ConstraintError.into());
+    }
+
+    Ok(())
+}
+
+impl<H: AsyncHandler> AsyncHandler for ColorCommands<H> {
+    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), Error> {
+        self.handler.read(ctx, reply).await
+    }
+
+    async fn write(&self, ctx: impl WriteContext) -> Result<(), Error> {
+        self.handler.write(ctx).await
+    }
+
+    async fn invoke(&self, ctx: impl InvokeContext, reply: impl InvokeReply) -> Result<(), Error> {
+        if ctx.cmd().cmd_id == cc::CommandId::StepColorTemperature as u32 {
+            check_step_bounds(ctx.data().clone())?;
         }
 
         self.handler.invoke(ctx, reply).await

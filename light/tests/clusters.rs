@@ -18,7 +18,7 @@ use embassy_futures::yield_now;
 
 use embassy_time::{with_timeout, Duration, MockDriver, Timer};
 
-use light::{LevelCommands, Light, Reports};
+use light::{ColorCommands, LevelCommands, Light, Reports};
 
 use rs_matter::crypto::{test_only_crypto, Crypto};
 use rs_matter::dm::clusters::app::color_control::{
@@ -550,7 +550,9 @@ impl<'a> Rig<'a> {
     }
 
     async fn try_color(&self, command: cc::CommandId, fields: &[Field]) -> Result<(), ErrorCode> {
-        let handler = Async(color_control::HandlerAdaptor(self.color));
+        let handler = ColorCommands {
+            handler: Async(color_control::HandlerAdaptor(self.color)),
+        };
         let fields = [fields, &[U8(0), U8(0)]].concat();
 
         self.try_invoke(handler, cc::FULL_CLUSTER.id, command as _, &fields)
@@ -1162,6 +1164,21 @@ fn colour_temperature_steps_stay_within_the_bounds() {
         assert_eq!(rig.attributes().mireds, 153);
         rig.step_mireds(UP, 10, (200, 200)).await.unwrap();
         assert_eq!(rig.attributes().mireds, 200);
+        rig.check(true, 60).await;
+    });
+}
+
+#[test]
+fn colour_temperature_steps_with_crossed_bounds_are_refused() {
+    run(async |rig| {
+        rig.mireds(300).await;
+
+        // The physical range is 153 to 500
+        for bounds in [(600, 0), (0, 100), (400, 200), (501, 501)] {
+            let result = rig.step_mireds(U8(1), 10, bounds).await;
+            assert_eq!(result, Err(ErrorCode::ConstraintError), "{bounds:?}");
+        }
+        assert_eq!(rig.attributes().mireds, 300);
         rig.check(true, 60).await;
     });
 }

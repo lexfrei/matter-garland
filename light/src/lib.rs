@@ -4,4 +4,4 @@ mod light;
 mod sync;
 
 pub use light::{Light, State};
-pub use sync::{LevelCommands, Reports};
+pub use sync::{ColorCommands, LevelCommands, Reports};
