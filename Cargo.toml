@@ -17,6 +17,10 @@ opt-level = "s"
 debug = true
 opt-level = "s"
 
+[features]
+# Test transport: join the Wi-Fi network of GARLAND_WIFI_SSID and GARLAND_WIFI_PASS instead of Thread
+wifi = []
+
 [dependencies]
 effects = { path = "effects" }
 rs-matter-espidf = { version = "0.2", features = ["groups"] }

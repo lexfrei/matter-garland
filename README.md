@@ -51,6 +51,17 @@ cargo run --release -- --port /dev/cu.usbmodemXXXX
 
 When the window closes, Bluetooth advertising stops until the next reset.
 
+## Test over Wi-Fi
+
+With the `wifi` feature the board joins a 2.4 GHz WPA2 or WPA3 network with credentials given at build time instead of Thread, and is commissioned over the network. That needs neither Bluetooth nor a border router, so it suits testing with any controller on the same network. The credentials end up in the image.
+
+```bash
+export GARLAND_WIFI_SSID=... GARLAND_WIFI_PASS=...
+cargo run --release --features wifi -- --port /dev/cu.usbmodemXXXX
+```
+
+The QR code differs from the Thread one, the manual pairing code is the same. Do a factory reset before going back to the Thread firmware: with a fabric but no Thread network the board is neither reachable nor ready to pair.
+
 ## Effects
 
 | Mode | Name | What it does |

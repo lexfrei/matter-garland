@@ -30,7 +30,6 @@ use rs_matter_espidf::matter::dm::devices::DEV_TYPE_EXTENDED_COLOR_LIGHT;
 use rs_matter_espidf::matter::dm::endpoints::ROOT_ENDPOINT_ID;
 use rs_matter_espidf::matter::dm::{Async, Dataver, EmptyHandler, Endpoint, Node};
 use rs_matter_espidf::matter::persist::VENDOR_KEYS_START;
-use rs_matter_espidf::matter::stack::wireless::BTP_BUMP_SIZE;
 use rs_matter_espidf::matter::stack::MatterStack;
 use rs_matter_espidf::matter::utils::futures::{select3, Either3};
 use rs_matter_espidf::matter::utils::init::InitMaybeUninit;
@@ -38,7 +37,6 @@ use rs_matter_espidf::matter::utils::sync::Notification;
 use rs_matter_espidf::matter::{clusters, devices, root_endpoint};
 use rs_matter_espidf::persist::EspKvBlobStore;
 use rs_matter_espidf::sw_diag::EspSwDiag;
-use rs_matter_espidf::wireless::{EspMatterThread, EspThreadNetwork};
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::gpio::{Gpio8, PinDriver, Pull};
@@ -53,10 +51,27 @@ use log::{error, info};
 
 use static_cell::StaticCell;
 
+#[cfg(not(feature = "wifi"))]
+use {
+    rs_matter_espidf::matter::stack::wireless::BTP_BUMP_SIZE,
+    rs_matter_espidf::wireless::{EspMatterThread, EspThreadNetwork},
+};
+
+#[cfg(feature = "wifi")]
+use {
+    rs_matter_espidf::matter::dm::clusters::gen_diag::InterfaceTypeEnum,
+    rs_matter_espidf::matter::dm::networks::eth::EthNetwork,
+    rs_matter_espidf::matter::stack::eth::PreexistingEthernet,
+    rs_matter_espidf::matter::transport::network::mdns::builtin::BuiltinMdns,
+    rs_matter_espidf::netif::{EspMatterNetStack, EspMatterNetif},
+};
+
 extern crate alloc;
 
 mod button;
 mod light;
+#[cfg(feature = "wifi")]
+mod wifi;
 mod ws2812;
 
 use button::Button;
@@ -77,7 +92,17 @@ const MODE_KEY: u16 = VENDOR_KEYS_START + 3;
 const STACK_SIZE: usize = 32 * 1024;
 // The frame and the strip buffer live there
 const RENDER_STACK_SIZE: usize = 4 * 1024 + 16 * PIXELS;
+
+#[cfg(not(feature = "wifi"))]
+type Network = EspThreadNetwork;
+#[cfg(not(feature = "wifi"))]
 const BUMP_SIZE: usize = 24000 + BTP_BUMP_SIZE;
+
+// To Matter, an interface that is already on the network is Ethernet
+#[cfg(feature = "wifi")]
+type Network = EthNetwork<'static>;
+#[cfg(feature = "wifi")]
+const BUMP_SIZE: usize = 24000;
 
 fn main() -> Result<(), anyhow::Error> {
     esp_idf_svc::log::init_from_env();
@@ -186,7 +211,7 @@ async fn matter() -> Result<(), anyhow::Error> {
         // Diagnostics) on top, because only it knows the network driver state.
         .chain(
             |e, _| e == ROOT_ENDPOINT_ID,
-            Async(MatterStack::<0, EspThreadNetwork>::root_handler(
+            Async(MatterStack::<0, Network>::root_handler(
                 stack.matter(),
                 &EspSwDiag,
                 &mut weak_rand,
@@ -235,9 +260,28 @@ async fn matter() -> Result<(), anyhow::Error> {
     let mut store = EspKvBlobStore::new_default(nvs.clone())?;
     stack.startup(&crypto, &mut store).await?;
 
+    #[cfg(feature = "wifi")]
+    let station = wifi::Station::start(peripherals.modem, sysloop.clone())?;
+    #[cfg(feature = "wifi")]
+    let mdns = MDNS.uninit().init_with(BuiltinMdns::init());
+
     {
         let kv = stack.kv(store);
 
+        #[cfg(feature = "wifi")]
+        let mut matter = pin!(stack.run_eth(
+            PreexistingEthernet::new(
+                EspMatterNetStack::new(),
+                EspMatterNetif::new(station.netif(), InterfaceTypeEnum::WiFi, sysloop),
+                &(),
+                mdns,
+            ),
+            &crypto,
+            (NODE, &handler),
+            &kv,
+            (),
+        ));
+        #[cfg(not(feature = "wifi"))]
         let mut matter = pin!(stack.run_thread(
             EspMatterThread::new(
                 peripherals.modem,
@@ -301,7 +345,10 @@ static LIGHT: Light = Light::new();
 static SCENES_STATE: StaticCell<ScenesState<SCENES>> = StaticCell::new();
 
 /// Static, as it is too big for a thread stack.
-static MATTER_STACK: StaticCell<MatterStack<BUMP_SIZE, EspThreadNetwork>> = StaticCell::new();
+static MATTER_STACK: StaticCell<MatterStack<BUMP_SIZE, Network>> = StaticCell::new();
+
+#[cfg(feature = "wifi")]
+static MDNS: StaticCell<BuiltinMdns> = StaticCell::new();
 
 /// Endpoint 0 (the root endpoint) always runs
 /// the hidden Matter system clusters, so we pick ID=1
@@ -309,6 +356,9 @@ const LIGHT_ENDPOINT_ID: u16 = 1;
 
 const NODE: Node = Node {
     endpoints: &[
+        #[cfg(feature = "wifi")]
+        root_endpoint!(eth, sw_diag(heap, watermarks, thread)),
+        #[cfg(not(feature = "wifi"))]
         root_endpoint!(
             thread,
             sw_diag(heap, watermarks, thread),
