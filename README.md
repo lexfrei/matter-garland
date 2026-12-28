@@ -89,7 +89,7 @@ Apple Home has no control for the effect: Mode Select is not among the [accessor
 
 ## Known limitations
 
-These come from rs-matter 0.5.1:
+The cluster logic is rs-matter 0.5.1. This firmware has not been through Matter conformance tests, and this list is not complete:
 
 - OnWithRecallGlobalScene turns the light on, but does not bring back the colour or the brightness if they were changed after OffWithEffect.
 - A scene recall changes the colour at once, whatever its transition time. The brightness does follow the transition time.
@@ -99,11 +99,16 @@ These come from rs-matter 0.5.1:
 - MoveWithOnOff upwards turns on a light that is off only when it starts at the minimum level or reaches the maximum, and not at all when the brightness is at the maximum already.
 - Level commands with on/off do not turn the light on while `OffWaitTime` runs.
 - Recalling a scene that was stored with the light off turns the light off, but leaves the brightness as it is, unless the `Options` of Level Control have `ExecuteIfOff` set.
-- `RemainingTime` of Level Control can keep an old value when a Move command replaces a running fade, until the next fade or Stop.
+- Subscribers are not told when a scene stops being the current one.
+- `RemainingTime` of Level Control and of Color Control can keep an old value when another command replaces a running transition.
+- A fade to the minimum level with MoveToLevelWithOnOff lights a light that is off for the time of the fade.
+- A Step command of Level Control that would go past the end of the range can run much faster than its transition time asks.
+- After an OnWithTimedOff with both times at 0xFFFF turned the light on, Off and OffWithEffect are ignored until another command, such as On or Toggle, updates the On/Off cluster.
+- `StartUpCurrentLevel` does not accept 0, which stands for the minimum level.
 - The `CoupleColorTempToLevel` option can be set, but the colour temperature does not follow the brightness.
 - There are no transition times for On and Off, the light switches at once. With them, an On received during a fade-out would be ignored.
 
-OffWithEffect turns the light off without showing the effect.
+OffWithEffect turns the light off without showing the effect. Scenes do not store the effect of the garland.
 
 ## Log
 
