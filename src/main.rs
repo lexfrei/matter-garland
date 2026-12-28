@@ -15,6 +15,7 @@ use rs_matter_espidf::matter::dm::clusters::app::level_control::{
     self, LevelControlHandler, LevelControlHooks,
 };
 use rs_matter_espidf::matter::dm::clusters::app::on_off::{self, OnOffHandler, OnOffHooks};
+use rs_matter_espidf::matter::dm::clusters::basic_info::BasicInfoConfig;
 use rs_matter_espidf::matter::dm::clusters::decl::scenes_management::FULL_CLUSTER as SCENES_CLUSTER;
 use rs_matter_espidf::matter::dm::clusters::desc::{self, ClusterHandler as _, DescHandler};
 use rs_matter_espidf::matter::dm::clusters::groups::{ClusterHandler as _, GroupsHandler};
@@ -78,6 +79,14 @@ mod ws2812;
 use button::Button;
 use ws2812::Strip;
 
+/// The vendor and product IDs stay those of the test credentials.
+const DEVICE: BasicInfoConfig = BasicInfoConfig {
+    vendor_name: "lexfrei",
+    product_name: "Matter Garland",
+    device_name: "Matter Garland",
+    ..TEST_DEV_DET
+};
+
 /// Pixels on the strip. The data line is GPIO8, see where the strip is created.
 const PIXELS: usize = 1;
 
@@ -138,11 +147,10 @@ fn run() -> Result<(), anyhow::Error> {
 }
 
 async fn matter() -> Result<(), anyhow::Error> {
-    let stack = MATTER_STACK.uninit().init_with(MatterStack::init(
-        &TEST_DEV_DET,
-        TEST_DEV_COMM,
-        &TEST_DEV_ATT,
-    ));
+    let stack =
+        MATTER_STACK
+            .uninit()
+            .init_with(MatterStack::init(&DEVICE, TEST_DEV_COMM, &TEST_DEV_ATT));
 
     info!("Matter initialized");
 
