@@ -47,6 +47,8 @@ use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::io::vfs::MountedEventfs;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 
+use light::{LevelCommands, Light, Reports};
+
 use log::{error, info};
 
 use static_cell::StaticCell;
@@ -69,15 +71,11 @@ use {
 extern crate alloc;
 
 mod button;
-mod light;
-mod sync;
 #[cfg(feature = "wifi")]
 mod wifi;
 mod ws2812;
 
 use button::Button;
-use light::Light;
-use sync::{LevelCommands, Reports};
 use ws2812::Strip;
 
 /// Pixels on the strip. The data line is GPIO8, see where the strip is created.
@@ -342,7 +340,7 @@ fn spawn_render(data: Gpio8<'static>) -> Result<(), anyhow::Error> {
     std::thread::Builder::new()
         .stack_size(RENDER_STACK_SIZE)
         .spawn(|| match Strip::<PIXELS>::new(data) {
-            Ok(strip) => LIGHT.render(strip),
+            Ok(mut strip) => LIGHT.render(|pixels| strip.write(pixels)),
             Err(e) => error!("Strip init failed: {e}"),
         })?;
 

@@ -2,19 +2,19 @@
 
 use core::pin::pin;
 
-use esp_idf_svc::hal::task::embassy_sync::EspRawMutex;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
-use rs_matter_espidf::matter::dm::clusters::app::level_control::LevelControlHooks;
-use rs_matter_espidf::matter::dm::clusters::decl::color_control as cc;
-use rs_matter_espidf::matter::dm::clusters::decl::level_control as lc;
-use rs_matter_espidf::matter::dm::{
+use rs_matter::dm::clusters::app::level_control::LevelControlHooks;
+use rs_matter::dm::clusters::decl::color_control as cc;
+use rs_matter::dm::clusters::decl::level_control as lc;
+use rs_matter::dm::{
     AsyncHandler, AttrId, ClusterId, EndptId, HandlerContext, InvokeContext, InvokeReply,
     LifecycleOp, MatchContext, ReadContext, ReadReply, WriteContext,
 };
-use rs_matter_espidf::matter::error::{Error, ErrorCode};
-use rs_matter_espidf::matter::utils::futures::select;
-use rs_matter_espidf::matter::utils::sync::Notification;
-use rs_matter_espidf::matter::utils::timers::{Duration, Timer};
+use rs_matter::error::{Error, ErrorCode};
+use rs_matter::utils::futures::select;
+use rs_matter::utils::sync::Notification;
+use rs_matter::utils::timers::{Duration, Timer};
 
 use crate::light::Light;
 
@@ -78,7 +78,7 @@ impl Reports<'_> {
     async fn report(
         &self,
         ctx: impl HandlerContext,
-        changed: &Notification<EspRawMutex>,
+        changed: &Notification<CriticalSectionRawMutex>,
         cluster: ClusterId,
         attributes: &[AttrId],
     ) {

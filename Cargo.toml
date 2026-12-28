@@ -1,3 +1,6 @@
+[workspace]
+members = ["effects", "light"]
+
 [package]
 name = "matter-garland"
 version = "0.1.0"
@@ -23,6 +26,7 @@ wifi = []
 
 [dependencies]
 effects = { path = "effects" }
+light = { path = "light" }
 rs-matter-espidf = { version = "0.2", features = ["groups"] }
 esp-idf-svc = { version = "0.54.2", default-features = false, features = [
     "std",

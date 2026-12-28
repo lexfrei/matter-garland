@@ -1,4 +1,3 @@
 /target
 /.embuild
 /.cargo/local.toml
-/effects/Cargo.lock

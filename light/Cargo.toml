@@ -1,0 +1,21 @@
+[package]
+name = "light"
+version = "0.1.0"
+authors = ["Aleksei Sviridkin <f@lex.la>"]
+edition = "2021"
+rust-version = "1.92"
+description = "Matter light of the garland, without the hardware"
+license = "BSD-3-Clause"
+publish = false
+
+[dependencies]
+effects = { path = "../effects" }
+rs-matter = { version = "0.5", default-features = false, features = ["std"] }
+embassy-sync = "0.8"
+log = { version = "0.4", default-features = false }
+
+[dev-dependencies]
+rs-matter = { version = "0.5", default-features = false, features = ["log", "groups", "rustcrypto"] }
+embassy-futures = "0.1"
+critical-section = { version = "1", features = ["std"] }
+embassy-time = { version = "0.5", features = ["mock-driver", "generic-queue-64"] }

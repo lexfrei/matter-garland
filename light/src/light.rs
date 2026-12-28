@@ -1,5 +1,6 @@
 //! The light: state set by the Matter clusters, rendered by a thread of its own.
 
+use core::fmt::Display;
 use core::time::Duration;
 
 use std::sync::Mutex;
@@ -7,34 +8,32 @@ use std::time::Instant;
 
 use effects::{Mode, Rgb};
 
-use esp_idf_svc::hal::task::embassy_sync::EspRawMutex;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 
 use log::{error, info};
 
-use rs_matter_espidf::matter::dm::clusters::app::color_control::{
+use rs_matter::dm::clusters::app::color_control::{
     ColorCapabilitiesBitmap, ColorControlHooks, RgbGamma, SetDeviceColor,
 };
-use rs_matter_espidf::matter::dm::clusters::app::level_control::{self, LevelControlHooks};
-use rs_matter_espidf::matter::dm::clusters::app::on_off::{EffectVariantEnum, OnOffHooks};
-use rs_matter_espidf::matter::dm::clusters::decl::color_control as cc;
-use rs_matter_espidf::matter::dm::clusters::decl::level_control as lc;
-use rs_matter_espidf::matter::dm::clusters::decl::on_off as oo;
-use rs_matter_espidf::matter::dm::clusters::decl::scenes_management::{
+use rs_matter::dm::clusters::app::level_control::{self, LevelControlHooks};
+use rs_matter::dm::clusters::app::on_off::{EffectVariantEnum, OnOffHooks};
+use rs_matter::dm::clusters::decl::color_control as cc;
+use rs_matter::dm::clusters::decl::level_control as lc;
+use rs_matter::dm::clusters::decl::on_off as oo;
+use rs_matter::dm::clusters::decl::scenes_management::{
     AttributeValuePairStruct, AttributeValuePairStructArrayBuilder,
 };
-use rs_matter_espidf::matter::dm::clusters::identify::{
+use rs_matter::dm::clusters::identify::{
     EffectIdentifierEnum, IdentifyAction, IdentifyHooks, IdentifyTypeEnum,
 };
-use rs_matter_espidf::matter::dm::clusters::mode_select::{self, ModeId, ModeSelectHooks};
-use rs_matter_espidf::matter::dm::clusters::scenes::SceneClusterHandler;
-use rs_matter_espidf::matter::dm::Cluster;
-use rs_matter_espidf::matter::error::{Error, ErrorCode};
-use rs_matter_espidf::matter::tlv::{TLVArray, TLVElement, TLVTag, TLVWriteParent};
-use rs_matter_espidf::matter::utils::storage::WriteBuf;
-use rs_matter_espidf::matter::utils::sync::Notification;
-use rs_matter_espidf::matter::with;
-
-use crate::ws2812::Strip;
+use rs_matter::dm::clusters::mode_select::{self, ModeId, ModeSelectHooks};
+use rs_matter::dm::clusters::scenes::SceneClusterHandler;
+use rs_matter::dm::Cluster;
+use rs_matter::error::{Error, ErrorCode};
+use rs_matter::tlv::{TLVArray, TLVElement, TLVTag, TLVWriteParent};
+use rs_matter::utils::storage::WriteBuf;
+use rs_matter::utils::sync::Notification;
+use rs_matter::with;
 
 const FRAME: Duration = Duration::from_millis(20);
 const IDENTIFY_HALF_PERIOD_MS: u64 = 500;
@@ -58,23 +57,24 @@ const fn option(mode: Mode) -> mode_select::Mode<'static> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct State {
-    on: bool,
-    level: u8,
+pub struct State {
+    pub on: bool,
+    pub level: u8,
     /// Linear-light colour at full brightness.
-    color: Rgb,
-    mode: Mode,
+    pub color: Rgb,
+    pub mode: Mode,
 }
 
 pub struct Light {
     state: Mutex<State>,
     identify_until: Mutex<Option<Instant>>,
-    on_off_changed: Notification<EspRawMutex>,
-    pub level_changed: Notification<EspRawMutex>,
-    pub color_changed: Notification<EspRawMutex>,
+    on_off_changed: Notification<CriticalSectionRawMutex>,
+    pub level_changed: Notification<CriticalSectionRawMutex>,
+    pub color_changed: Notification<CriticalSectionRawMutex>,
 }
 
 impl Light {
+    #[allow(clippy::new_without_default)]
     pub const fn new() -> Self {
         Self {
             state: Mutex::new(State {
@@ -94,6 +94,10 @@ impl Light {
         f(&mut self.state.lock().unwrap());
     }
 
+    pub fn state(&self) -> State {
+        *self.state.lock().unwrap()
+    }
+
     /// Keep the level equal to `CurrentLevel` across on/off changes.
     ///
     /// Off drives the light to the minimum level, then `LevelControlHandler` restores the
@@ -111,12 +115,16 @@ impl Light {
         }
     }
 
-    pub fn render<const N: usize>(&self, mut strip: Strip<'_, N>) -> ! {
+    /// Drive the strip of `N` pixels that `write` sends a frame to.
+    pub fn render<const N: usize, E: Display>(
+        &self,
+        mut write: impl FnMut(&[Rgb; N]) -> Result<(), E>,
+    ) -> ! {
         let mut start = Instant::now();
-        let mut shown = *self.state.lock().unwrap();
+        let mut shown = self.state();
 
         loop {
-            let state = *self.state.lock().unwrap();
+            let state = self.state();
             if state.mode != shown.mode {
                 start = Instant::now();
             }
@@ -150,7 +158,7 @@ impl Light {
                 pixels.fill(if lit { IDENTIFY_COLOR } else { BLACK });
             }
 
-            if let Err(e) = strip.write(&pixels) {
+            if let Err(e) = write(&pixels) {
                 error!("light: strip write failed: {e}");
             }
 

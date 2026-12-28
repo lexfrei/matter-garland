@@ -115,10 +115,10 @@ light: on=true level=128 mode=Static rgb0=129,53,13
 
 ## Tests
 
-The effects are a crate without hardware dependencies, tested on the host:
+`effects` renders the frames, `light` holds the state of the light and wraps the rs-matter handlers. Both are crates without hardware dependencies, tested on the host with one command. The tests of `light` run the real rs-matter handlers on a simulated clock:
 
 ```bash
-cargo test --manifest-path effects/Cargo.toml --target "$(rustc -vV | sed -n 's/host: //p')"
+cargo test --package effects --package light --target "$(rustc -vV | sed -n 's/host: //p')"
 ```
 
 ## License
