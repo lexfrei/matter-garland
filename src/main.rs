@@ -40,7 +40,7 @@ use rs_matter_espidf::persist::EspKvBlobStore;
 use rs_matter_espidf::sw_diag::EspSwDiag;
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
-use esp_idf_svc::hal::gpio::{Gpio8, PinDriver, Pull};
+use esp_idf_svc::hal::gpio::{OutputPin, PinDriver, Pull};
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::reset::restart;
 use esp_idf_svc::hal::task::block_on;
@@ -48,6 +48,8 @@ use esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration;
 use esp_idf_svc::io::vfs::MountedEventfs;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys::{esp, esp_mac_type_t_ESP_MAC_EFUSE_FACTORY, esp_read_mac, EspError};
+
+use effects::Rgb;
 
 use light::{ColorCommands, LevelCommands, Light, Reports};
 
@@ -78,7 +80,7 @@ mod wifi;
 mod ws2812;
 
 use button::Button;
-use ws2812::Strip;
+use ws2812::{ColorOrder, Strip};
 
 /// The vendor and product IDs stay those of the test credentials.
 fn device(serial_no: &str) -> BasicInfoConfig<'_> {
@@ -91,8 +93,10 @@ fn device(serial_no: &str) -> BasicInfoConfig<'_> {
     }
 }
 
-/// Pixels on the strip. The data line is GPIO8, see where the strip is created.
-const PIXELS: usize = 1;
+/// Pixels on the strip.
+const PIXELS: usize = 100;
+
+const COLOR_ORDER: ColorOrder = |Rgb { r, g, b }| [g, r, b];
 
 /// What the strip may draw. A USB 2.0 port gives 500 mA, and the board needs its share.
 const STRIP_BUDGET_MA: u32 = 400;
@@ -185,7 +189,8 @@ async fn matter() -> Result<(), anyhow::Error> {
 
     let mut weak_rand = crypto.weak_rand()?;
 
-    spawn_render(peripherals.pins.gpio8)?;
+    let strip_data_pin = peripherals.pins.gpio10;
+    spawn_render(strip_data_pin)?;
 
     let scenes_state = SCENES_STATE.uninit().init_with(ScenesState::init());
 
@@ -360,7 +365,7 @@ async fn matter() -> Result<(), anyhow::Error> {
 }
 
 /// Render in a thread above the Matter one, so that crypto does not stall the effects.
-fn spawn_render(data: Gpio8<'static>) -> Result<(), anyhow::Error> {
+fn spawn_render(data: impl OutputPin + 'static) -> Result<(), anyhow::Error> {
     ThreadSpawnConfiguration::set(&ThreadSpawnConfiguration {
         name: Some(c"render"),
         priority: 10,
@@ -369,7 +374,7 @@ fn spawn_render(data: Gpio8<'static>) -> Result<(), anyhow::Error> {
 
     std::thread::Builder::new()
         .stack_size(RENDER_STACK_SIZE)
-        .spawn(|| match Strip::<PIXELS>::new(data) {
+        .spawn(|| match Strip::<PIXELS>::new(data, COLOR_ORDER) {
             Ok(mut strip) => LIGHT.render(STRIP_BUDGET_MA, |pixels| strip.write(pixels)),
             Err(e) => error!("Strip init failed: {e}"),
         })?;

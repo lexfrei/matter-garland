@@ -7,11 +7,27 @@ To a controller it is an Extended Color Light: on/off, brightness, hue and satur
 ## Hardware
 
 - An ESP32-C6 board with 16 MB of flash
-- WS2812 data on GPIO8, where C6 dev boards have their on-board LED
+- A garland of 100 WS2812 pixels with its data on GPIO10, see [Wiring the garland](#wiring-the-garland)
 - A button to ground on GPIO9, the BOOT button of the board
 - Console on UART0 at 115200 baud
 
-The firmware drives one pixel. For a strip, change `PIXELS` in `src/main.rs`; the pin is where `spawn_render` is called and in its signature.
+The firmware does not drive the LED that C6 dev boards have on GPIO8.
+
+The settings of the garland are in `src/main.rs`: `PIXELS`, `COLOR_ORDER` for a garland that swaps colours, `STRIP_BUDGET_MA` and, in `matter`, `strip_data_pin`.
+
+## Wiring the garland
+
+![Wiring diagram](docs/wiring.svg)
+
+1. Unplug the USB cable.
+2. Connect GND of the board to GND of the garland.
+3. Connect pin 10 of the board (GPIO10) to SDATA through a resistor of 330 to 470 Ω.
+4. Connect 5V of the board to the supply pad of the garland, the one without a marking in the diagram.
+5. Put a capacitor of 470 to 1000 µF, rated for 6.3 V or more, across the supply wires near the garland, plus on 5 V.
+
+At full white 100 pixels would draw about 6 A, and a USB 2.0 port gives 0.5 A for the board and the garland together. The firmware therefore estimates the current of every frame, 1 mA for each pixel and 20 mA more for each colour channel at its maximum, and dims the whole frame when the sum is above 400 mA. With 100 pixels that leaves white at about 5% of its maximum and a single primary colour at about 15%: raising the brightness further changes what the controller shows, but not the light.
+
+The limit is an estimate, not a fuse. A garland that has to be longer or brighter than the budget allows needs a 5 V supply of its own, with its ground connected to the ground of the board and without the wire from the 5V pin. Then raise `STRIP_BUDGET_MA` to what that supply can give.
 
 ## Build
 
@@ -112,7 +128,7 @@ OffWithEffect does not show its effect. Scenes do not store the effect of the ga
 
 ## Log
 
-The light prints its state when it changes, with the colour of the first pixel at that moment, leaving out the blinking of Identify. Changes within one frame of 20 ms make one line:
+The light prints its state when it changes, with the colour of the first pixel at that moment, leaving out the blinking of Identify and the current limit. Changes within one frame, about 30 ms, make one line:
 
 ```text
 light: on=true level=128 mode=Static rgb0=129,53,13

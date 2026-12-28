@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 430" width="760" height="430" font-family="Helvetica, Arial, sans-serif">
+  <title>Wiring a WS2812 garland to the ESP32-C6 board</title>
+  <rect width="760" height="430" fill="#ffffff"/>
+
+  <rect x="40" y="60" width="220" height="260" rx="10" fill="#1b2a4a"/>
+  <text x="150" y="92" font-size="17" font-weight="bold" fill="#ffffff" text-anchor="middle">ESP32-C6 board</text>
+  <text x="150" y="112" font-size="12" fill="#c9d3e6" text-anchor="middle">pins by their printed labels</text>
+
+  <rect x="560" y="60" width="160" height="260" rx="10" fill="#f3f3f3" stroke="#555555" stroke-width="2"/>
+  <text x="640" y="92" font-size="17" font-weight="bold" fill="#222222" text-anchor="middle">Garland</text>
+  <text x="640" y="112" font-size="12" fill="#555555" text-anchor="middle">input end</text>
+
+  <line x1="260" y1="150" x2="560" y2="150" stroke="#d62728" stroke-width="5"/>
+  <line x1="260" y1="215" x2="350" y2="215" stroke="#2ca02c" stroke-width="5"/>
+  <line x1="430" y1="215" x2="560" y2="215" stroke="#2ca02c" stroke-width="5"/>
+  <line x1="260" y1="280" x2="560" y2="280" stroke="#111111" stroke-width="5"/>
+
+  <rect x="350" y="203" width="80" height="24" rx="4" fill="#f5deb3" stroke="#555555" stroke-width="2"/>
+  <text x="390" y="196" font-size="14" fill="#222222" text-anchor="middle">330–470 Ω</text>
+  <text x="390" y="245" font-size="12" fill="#555555" text-anchor="middle">in series with data</text>
+
+  <line x1="495" y1="150" x2="495" y2="172" stroke="#555555" stroke-width="3"/>
+  <line x1="477" y1="172" x2="513" y2="172" stroke="#555555" stroke-width="4"/>
+  <line x1="477" y1="182" x2="513" y2="182" stroke="#555555" stroke-width="4"/>
+  <line x1="495" y1="182" x2="495" y2="280" stroke="#555555" stroke-width="3"/>
+  <circle cx="495" cy="150" r="5" fill="#555555"/>
+  <circle cx="495" cy="280" r="5" fill="#555555"/>
+  <text x="468" y="170" font-size="15" fill="#d62728" text-anchor="middle">+</text>
+  <text x="545" y="304" font-size="14" fill="#222222" text-anchor="end">470–1000 µF, 6.3 V or more</text>
+
+  <g font-size="16" font-weight="bold">
+    <circle cx="260" cy="150" r="9" fill="#d4a017" stroke="#7a5c00" stroke-width="2"/>
+    <text x="242" y="155" fill="#ffffff" text-anchor="end">5V</text>
+    <circle cx="260" cy="215" r="9" fill="#d4a017" stroke="#7a5c00" stroke-width="2"/>
+    <text x="242" y="220" fill="#ffffff" text-anchor="end">10</text>
+    <circle cx="260" cy="280" r="9" fill="#d4a017" stroke="#7a5c00" stroke-width="2"/>
+    <text x="242" y="285" fill="#ffffff" text-anchor="end">GND</text>
+
+    <circle cx="560" cy="150" r="9" fill="#d4a017" stroke="#7a5c00" stroke-width="2"/>
+    <text x="578" y="155" fill="#222222">no marking</text>
+    <circle cx="560" cy="215" r="9" fill="#d4a017" stroke="#7a5c00" stroke-width="2"/>
+    <text x="578" y="220" fill="#222222">SDATA</text>
+    <circle cx="560" cy="280" r="9" fill="#d4a017" stroke="#7a5c00" stroke-width="2"/>
+    <text x="578" y="285" fill="#222222">GND</text>
+  </g>
+  <text x="578" y="172" font-size="12" fill="#555555">+5 V supply</text>
+
+  <text x="40" y="360" font-size="14" fill="#222222">1. Red: 5V to the unmarked pad. Green: pin 10 through the resistor to SDATA. Black: GND to GND.</text>
+  <text x="40" y="382" font-size="14" fill="#222222">2. The capacitor sits across the supply wires near the garland, plus leg on the red wire.</text>
+  <text x="40" y="404" font-size="14" fill="#222222">3. Keep the data wire under 30 cm. Solder with the USB cable unplugged.</text>
+</svg>

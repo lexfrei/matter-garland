@@ -15,16 +15,20 @@ const RESOLUTION: Hertz = Hertz(10_000_000);
 const SHORT: Duration = Duration::from_nanos(300);
 const LONG: Duration = Duration::from_nanos(900);
 
+/// The bytes of a pixel in the order they go down the wire.
+pub type ColorOrder = fn(Rgb) -> [u8; 3];
+
 /// The LEDs latch a frame once the line has been low for 280 us, so calls to
 /// [`Strip::write`] have to be further apart than that.
 pub struct Strip<'d, const N: usize> {
     tx: TxChannelDriver<'d>,
     encoder: BytesEncoder,
+    order: ColorOrder,
     wire: [[u8; 3]; N],
 }
 
 impl<'d, const N: usize> Strip<'d, N> {
-    pub fn new(pin: impl OutputPin + 'd) -> Result<Self, EspError> {
+    pub fn new(pin: impl OutputPin + 'd, order: ColorOrder) -> Result<Self, EspError> {
         let tx = TxChannelDriver::new(
             pin,
             &TxChannelConfig {
@@ -43,13 +47,14 @@ impl<'d, const N: usize> Strip<'d, N> {
         Ok(Self {
             tx,
             encoder,
+            order,
             wire: [[0; 3]; N],
         })
     }
 
     pub fn write(&mut self, pixels: &[Rgb; N]) -> Result<(), EspError> {
-        for (wire, Rgb { r, g, b }) in self.wire.iter_mut().zip(pixels) {
-            *wire = [*g, *r, *b];
+        for (wire, pixel) in self.wire.iter_mut().zip(pixels) {
+            *wire = (self.order)(*pixel);
         }
 
         self.tx.send_and_wait(
