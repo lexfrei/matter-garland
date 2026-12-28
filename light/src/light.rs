@@ -35,6 +35,8 @@ use rs_matter::utils::storage::WriteBuf;
 use rs_matter::utils::sync::Notification;
 use rs_matter::with;
 
+use crate::power::limit_current;
+
 const FRAME: Duration = Duration::from_millis(20);
 const IDENTIFY_HALF_PERIOD_MS: u64 = 500;
 const IDENTIFY_COLOR: Rgb = Rgb {
@@ -115,9 +117,10 @@ impl Light {
         }
     }
 
-    /// Drive the strip of `N` pixels that `write` sends a frame to.
+    /// Drive the strip of `N` pixels that `write` sends a frame to, within `budget_ma`.
     pub fn render<const N: usize, E: Display>(
         &self,
+        budget_ma: u32,
         mut write: impl FnMut(&[Rgb; N]) -> Result<(), E>,
     ) -> ! {
         let mut start = Instant::now();
@@ -157,6 +160,8 @@ impl Light {
                 let lit = elapsed_ms / IDENTIFY_HALF_PERIOD_MS % 2 == 0;
                 pixels.fill(if lit { IDENTIFY_COLOR } else { BLACK });
             }
+
+            limit_current(&mut pixels, budget_ma);
 
             if let Err(e) = write(&pixels) {
                 error!("light: strip write failed: {e}");

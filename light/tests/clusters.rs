@@ -1298,7 +1298,7 @@ fn level_commands_leave_the_light_off_during_off_wait_time() {
 fn identify_blinks_over_the_light() {
     let light: &Light = Box::leak(Box::new(Light::new()));
     let (sender, frames) = mpsc::channel();
-    std::thread::spawn(move || light.render::<1, _>(|pixels| sender.send(pixels[0])));
+    std::thread::spawn(move || light.render::<1, _>(400, |pixels| sender.send(pixels[0])));
 
     // Whether the light, which is off, is seen lit and dark
     let seen = |ms| {

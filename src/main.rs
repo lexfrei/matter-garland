@@ -94,6 +94,9 @@ fn device(serial_no: &str) -> BasicInfoConfig<'_> {
 /// Pixels on the strip. The data line is GPIO8, see where the strip is created.
 const PIXELS: usize = 1;
 
+/// What the strip may draw. A USB 2.0 port gives 500 mA, and the board needs its share.
+const STRIP_BUDGET_MA: u32 = 400;
+
 const SCENES: usize = 16;
 
 // The keys the handlers persist their attributes under: they must not change between releases
@@ -367,7 +370,7 @@ fn spawn_render(data: Gpio8<'static>) -> Result<(), anyhow::Error> {
     std::thread::Builder::new()
         .stack_size(RENDER_STACK_SIZE)
         .spawn(|| match Strip::<PIXELS>::new(data) {
-            Ok(mut strip) => LIGHT.render(|pixels| strip.write(pixels)),
+            Ok(mut strip) => LIGHT.render(STRIP_BUDGET_MA, |pixels| strip.write(pixels)),
             Err(e) => error!("Strip init failed: {e}"),
         })?;
 
