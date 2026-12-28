@@ -81,9 +81,27 @@ Apple Home has no control for the effect: Mode Select is not among the [accessor
 - Short press: next effect, wrapping after Jump
 - Hold for 5 s: factory reset. The board leaves its fabrics, forgets its state and restarts ready to pair
 
+## Known limitations
+
+These come from rs-matter 0.5.1:
+
+- OnWithRecallGlobalScene turns the light on, but does not bring back the colour or the brightness if they were changed after OffWithEffect.
+- A scene recall changes the colour at once, whatever its transition time. The brightness does follow the transition time.
+- After a scene turned the light on, Off and OffWithEffect can be ignored until another command, such as On or Toggle, updates the On/Off cluster. After a scene turned it off, On and the level commands with on/off can be ignored in the same way until an Off or a Toggle. That command does not switch the light itself.
+- When a scene turns the light off while the time of an OnWithTimedOff runs, a level command with on/off within the next tenth of a second restarts the firmware.
+- OffWithEffect and a scene that turns the light off do not stop a running brightness transition. After OffWithEffect, a transition with on/off turns the light on again at its end.
+- MoveWithOnOff upwards turns on a light that is off only when it starts at the minimum level or reaches the maximum, and not at all when the brightness is at the maximum already.
+- Level commands with on/off do not turn the light on while `OffWaitTime` runs.
+- Recalling a scene that was stored with the light off turns the light off, but leaves the brightness as it is, unless the `Options` of Level Control have `ExecuteIfOff` set.
+- `RemainingTime` of Level Control can keep an old value when a Move command replaces a running fade, until the next fade or Stop.
+- The `CoupleColorTempToLevel` option can be set, but the colour temperature does not follow the brightness.
+- There are no transition times for On and Off, the light switches at once. With them, an On received during a fade-out would be ignored.
+
+OffWithEffect turns the light off without showing the effect.
+
 ## Log
 
-The light prints its state when it changes, with the colour of the first pixel at that moment. Changes within one frame of 20 ms make one line:
+The light prints its state when it changes, with the colour of the first pixel at that moment, leaving out the blinking of Identify. Changes within one frame of 20 ms make one line:
 
 ```text
 light: on=true level=128 mode=Static rgb0=129,53,13

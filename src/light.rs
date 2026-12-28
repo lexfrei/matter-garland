@@ -70,6 +70,8 @@ pub struct Light {
     state: Mutex<State>,
     identify_until: Mutex<Option<Instant>>,
     on_off_changed: Notification<EspRawMutex>,
+    pub level_changed: Notification<EspRawMutex>,
+    pub color_changed: Notification<EspRawMutex>,
 }
 
 impl Light {
@@ -83,6 +85,8 @@ impl Light {
             }),
             identify_until: Mutex::new(None),
             on_off_changed: Notification::new(),
+            level_changed: Notification::new(),
+            color_changed: Notification::new(),
         }
     }
 
@@ -226,10 +230,7 @@ impl LevelControlHooks for Light {
                 | lc::AttributeId::RemainingTime
                 | lc::AttributeId::MinLevel
                 | lc::AttributeId::MaxLevel
-                | lc::AttributeId::OnOffTransitionTime
                 | lc::AttributeId::OnLevel
-                | lc::AttributeId::OnTransitionTime
-                | lc::AttributeId::OffTransitionTime
                 | lc::AttributeId::DefaultMoveRate
                 | lc::AttributeId::Options
                 | lc::AttributeId::StartUpCurrentLevel
@@ -246,7 +247,10 @@ impl LevelControlHooks for Light {
         ));
 
     fn set_device_level(&self, level: u8) -> Result<Option<u8>, ()> {
+        // The level of a scene is not checked upstream
+        let level = level.min(Self::MAX_LEVEL);
         self.update(|state| state.level = level);
+        self.level_changed.notify();
         Ok(Some(level))
     }
 }
@@ -307,6 +311,7 @@ impl ColorControlHooks for Light {
     fn set_device_color(&self, target: SetDeviceColor) -> Result<(), ()> {
         let (r, g, b) = target.to_rgb(RgbGamma::Linear);
         self.update(|state| state.color = Rgb { r, g, b });
+        self.color_changed.notify();
         Ok(())
     }
 }

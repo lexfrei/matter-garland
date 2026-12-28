@@ -70,12 +70,14 @@ extern crate alloc;
 
 mod button;
 mod light;
+mod sync;
 #[cfg(feature = "wifi")]
 mod wifi;
 mod ws2812;
 
 use button::Button;
 use light::Light;
+use sync::{LevelCommands, Reports};
 use ws2812::Strip;
 
 /// Pixels on the strip. The data line is GPIO8, see where the strip is created.
@@ -206,6 +208,13 @@ async fn matter() -> Result<(), anyhow::Error> {
 
     let handler = EmptyHandler
         .chain(|_, _| false, button)
+        .chain(
+            |_, _| false,
+            Reports {
+                light: &LIGHT,
+                endpoint: LIGHT_ENDPOINT_ID,
+            },
+        )
         // The stack adds the operational network clusters (Network Commissioning,
         // General Commissioning, General Diagnostics and Wifi/Thread/Ethernet
         // Diagnostics) on top, because only it knows the network driver state.
@@ -223,7 +232,9 @@ async fn matter() -> Result<(), anyhow::Error> {
         )
         .chain(
             |e, c| e == LIGHT_ENDPOINT_ID && c == <Light as LevelControlHooks>::CLUSTER.id,
-            Async(level_control::HandlerAdaptor(&level)),
+            LevelCommands {
+                handler: Async(level_control::HandlerAdaptor(&level)),
+            },
         )
         .chain(
             |e, c| e == LIGHT_ENDPOINT_ID && c == <Light as ColorControlHooks>::CLUSTER.id,
